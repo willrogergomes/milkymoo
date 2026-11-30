@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><title>Milky Moo</title>
+<script>
+  (function () {
+    var q = new URLSearchParams(location.search), dest = "/gestao/";
+    if (q.get('compras')) dest = "/compras/";
+    else if (q.get('login') || q.get('taxeiro') || q.get('ponto')) dest = "/ponto/";
+    location.replace(dest + (dest === "/compras/" ? location.search : ""));
+  })();
+</script></head><body><p><a href="/gestao/">Abrir o Milky Moo</a></p></body></html>

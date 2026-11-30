@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Ponto - Milky Moo</title>
+  <meta name="theme-color" content="#db2777">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" type="image/png" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/estilos.css">
+  <script src="/config.js"></script>
+  <script src="/api.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="manifest" href="/manifest-ponto.webmanifest">
+  <style>
+    html { font-size: 16px; }
+    body { background-color: #0f0f11; color: #f4f4f5; font-family: system-ui, sans-serif; }
+    button { min-height: 52px; touch-action: manipulation; }
+    input { font-size: 16px; }
+    /* Animação leve enquanto o ponto é registrado */
+    .giro { display: inline-block; width: 1em; height: 1em; margin-right: .5em; vertical-align: -.15em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 9999px; animation: girar .7s linear infinite; }
+    @keyframes girar { to { transform: rotate(360deg); } }
+    /* Quando abre como aplicativo pela tela inicial, respeita o recorte da câmera */
+    @media (display-mode: standalone) {
+      body { padding-top: env(safe-area-inset-top); }
+    }
+  </style>
+  <meta name="theme-color" content="#db2777">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Milky Moo">
+  <link rel="apple-touch-icon" id="icone-touch">
+  <script>
+    // --- INSTALAR NA TELA INICIAL (PWA) ---
+    // O Google Apps Script serve a página dentro de uma moldura própria, então o
+    // aviso automático de instalação do Chrome nem sempre aparece. O que dá para
+    // fazer daqui de dentro: um manifesto com ícone próprio (desenhado na hora,
+    // sem depender de link externo) e um botão que ensina o passo a passo de cada
+    // celular. Em aparelhos que aceitam o manifesto, o atalho abre em tela cheia.
+    const URL_APP = location.origin + location.pathname;
+
+    function desenharIcone(tamanho) {
+      const canvas = document.createElement('canvas');
+      canvas.width = tamanho;
+      canvas.height = tamanho;
+      const ctx = canvas.getContext('2d');
+      // Fundo arredondado na cor da marca
+      ctx.fillStyle = '#db2777';
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(0, 0, tamanho, tamanho, tamanho * 0.22);
+      else ctx.rect(0, 0, tamanho, tamanho);
+      ctx.fill();
+      // Gota de leite em branco
+      const cx = tamanho / 2, r = tamanho * 0.23, cy = tamanho * 0.62, ponta = tamanho * 0.14;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(cx, ponta);
+      ctx.quadraticCurveTo(cx + r * 0.92, ponta + (cy - ponta) * 0.55, cx + r, cy);
+      ctx.arc(cx, cy, r, 0, Math.PI, false);
+      ctx.quadraticCurveTo(cx - r * 0.92, ponta + (cy - ponta) * 0.55, cx, ponta);
+      ctx.closePath();
+      ctx.fill();
+      return canvas.toDataURL('image/png');
+    }
+
+    function instalarManifesto() {
+      try {
+        const manifesto = {
+          name: 'Milky Moo - Registro de Ponto',
+          short_name: 'Milky Moo',
+          description: 'Registro de ponto da equipe Milky Moo',
+          display: 'standalone',
+          orientation: 'portrait',
+          background_color: '#0f0f11',
+          theme_color: '#db2777',
+          icons: [
+            { src: desenharIcone(192), sizes: '192x192', type: 'image/png' },
+            { src: desenharIcone(512), sizes: '512x512', type: 'image/png' }
+          ]
+        };
+        if (URL_APP) {
+          manifesto.start_url = URL_APP + '?login=1';
+          manifesto.scope = URL_APP;
+        }
+        const link = document.createElement('link');
+        link.rel = 'manifest';
+        link.href = 'data:application/manifest+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(manifesto));
+        document.head.appendChild(link);
+        const touch = document.getElementById('icone-touch');
+        if (touch) touch.href = desenharIcone(180);
+      } catch (e) {}
+    }
+    try { document.getElementById('icone-touch').href = '/icons/apple-touch-icon.png'; } catch (e) {}
+
+    // Quando o navegador oferece a instalação automática, guarda o convite para o botão usar
+    let avisoInstalacao = null;
+    window.addEventListener('beforeinstallprompt', function(ev) {
+      ev.preventDefault();
+      avisoInstalacao = ev;
+    });
+
+    function instalarApp() {
+      if (avisoInstalacao) {
+        avisoInstalacao.prompt();
+        avisoInstalacao = null;
+        return;
+      }
+      // Destaca as instruções do aparelho que está sendo usado
+      const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+      const android = /android/i.test(navigator.userAgent);
+      document.getElementById('inst-android').classList.toggle('border-pink-500', android && !ios);
+      document.getElementById('inst-ios').classList.toggle('border-pink-500', ios);
+      document.getElementById('modal-instalar').classList.remove('hidden');
+    }
+
+    function fecharInstalar() {
+      document.getElementById('modal-instalar').classList.add('hidden');
+    }
+  </script>
+</head>
+<body class="min-h-screen p-4">
+  <main class="max-w-sm mx-auto w-full space-y-4 pt-6">
+    <p class="text-xs font-bold tracking-wider text-pink-400">MILKY MOO</p>
+    <h1 id="saudacao" class="text-2xl font-extrabold text-white">Carregando...</h1>
+
+    <form id="form-cpf" class="hidden space-y-3">
+      <label for="cpf" class="text-sm text-zinc-400 block">Digite seu CPF para entrar</label>
+      <input type="text" id="cpf" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="000.000.000-00" class="w-full py-3.5 px-4 bg-zinc-900 border border-zinc-700 rounded-2xl text-white text-center text-lg focus:outline-none focus:border-pink-500">
+      <button type="submit" id="btn-entrar" class="w-full rounded-2xl font-bold text-white text-base bg-pink-600 disabled:opacity-60">Entrar</button>
+    </form>
+
+    <div id="cartao" class="hidden bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-1">
+      <p id="cartao-rotulo" class="text-xs text-zinc-400"></p>
+      <p id="cartao-titulo" class="text-lg font-bold text-white"></p>
+      <p id="cartao-detalhe" class="text-sm text-zinc-400"></p>
+    </div>
+
+    <button type="button" id="acao" class="hidden"></button>
+    <p id="erro" class="hidden text-sm text-rose-400"></p>
+    <button type="button" id="btn-sair" class="hidden w-full rounded-2xl font-bold text-zinc-300 text-sm bg-zinc-800">Sair</button>
+    <button type="button" id="btn-instalar" onclick="instalarApp()" class="w-full rounded-2xl font-bold text-zinc-400 text-xs bg-zinc-900 border border-zinc-800 py-3">Instalar na tela inicial</button>
+  </main>
+
+  <!-- MODAL COM O PASSO A PASSO DE INSTALAÇÃO -->
+  <div id="modal-instalar" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+    <div class="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3 max-w-sm w-full">
+      <div class="flex justify-between items-center">
+        <h3 class="font-bold text-white text-base">Instalar na tela inicial</h3>
+        <button type="button" onclick="fecharInstalar()" aria-label="Fechar" class="text-zinc-400 text-xl leading-none">&times;</button>
+      </div>
+      <div id="inst-android" class="border border-zinc-800 rounded-xl p-3 text-sm text-zinc-300">
+        <p class="font-bold text-white">Android (Chrome)</p>
+        <p class="mt-1">Toque no menu de três pontos (⋮) no canto superior e escolha <b>Adicionar à tela inicial</b> ou <b>Instalar aplicativo</b>.</p>
+      </div>
+      <div id="inst-ios" class="border border-zinc-800 rounded-xl p-3 text-sm text-zinc-300">
+        <p class="font-bold text-white">iPhone (Safari)</p>
+        <p class="mt-1">Toque no botão Compartilhar (o quadrado com a seta para cima) e escolha <b>Adicionar à Tela de Início</b>.</p>
+      </div>
+      <p class="text-xs text-zinc-500">Depois disso, o ponto abre pelo ícone na tela inicial, em tela cheia, como um aplicativo.</p>
+      <button type="button" onclick="fecharInstalar()" class="w-full bg-zinc-800 text-zinc-200 font-bold rounded-xl text-sm">Entendi</button>
+    </div>
+  </div>
+
+  <script>
+    const CHAVE_TOKEN = 'milky_moo_taxeiro';
+    // Identificador deste aparelho: o servidor limita tentativas por aparelho, e um aparelho com problema não trava os outros
+    let memoriaAparelho = "";
+    function idAparelho() {
+      try {
+        let id = localStorage.getItem('milky_moo_aparelho');
+        if (!id) {
+          id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('ap-' + Date.now() + '-' + Math.random().toString(36).slice(2, 12));
+          localStorage.setItem('milky_moo_aparelho', id);
+        }
+        return id;
+      } catch (e) {
+        if (!memoriaAparelho) memoriaAparelho = 'ap-' + Date.now() + '-' + Math.random().toString(36).slice(2, 12);
+        return memoriaAparelho;
+      }
+    }
+    const botao = document.getElementById('acao');
+    const btnEntrar = document.getElementById('btn-entrar');
+    const campoCpf = document.getElementById('cpf');
+    const textoAcao = { escalado: "Iniciar expediente", trabalhando: "Encerrar expediente" };
+    const funcaoAcao = { escalado: 'iniciarExpediente', trabalhando: 'encerrarExpediente' };
+    let estadoAtual = "";
+
+    function lerToken() {
+      try { return localStorage.getItem(CHAVE_TOKEN) || ""; } catch (e) { return memoriaToken; }
+    }
+    let memoriaToken = "";
+    function guardarToken(token) {
+      memoriaToken = token || "";
+      try {
+        if (token) localStorage.setItem(CHAVE_TOKEN, token);
+        else localStorage.removeItem(CHAVE_TOKEN);
+      } catch (e) {}
+    }
+
+    function dataBr(texto) {
+      const p = String(texto || "").split('-');
+      return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : "";
+    }
+
+    function formatarMoeda(valor) {
+      return 'R$ ' + (parseFloat(valor) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function preencher(id, texto) {
+      document.getElementById(id).innerText = texto || "";
+    }
+
+    function alternar(id, visivel) {
+      document.getElementById(id).classList.toggle('hidden', !visivel);
+    }
+
+    function mostrarErro(texto) {
+      preencher('erro', texto);
+      alternar('erro', !!texto);
+    }
+
+    function mostrarLogin(mensagem) {
+      guardarToken("");
+      estadoAtual = "";
+      preencher('saudacao', "Registro de ponto");
+      alternar('form-cpf', true);
+      alternar('cartao', false);
+      alternar('btn-sair', false);
+      botao.className = "hidden";
+      btnEntrar.disabled = false;
+      btnEntrar.innerText = "Entrar";
+      campoCpf.value = "";
+      mostrarErro(mensagem || "");
+    }
+
+    function mostrarSituacao(res) {
+      if (res.estado === 'invalido') return mostrarLogin();
+      botao.disabled = false;
+      mostrarErro("");
+      estadoAtual = res.estado;
+      if (res.token) guardarToken(res.token);
+      preencher('saudacao', `Olá, ${res.nome}`);
+      alternar('form-cpf', false);
+      alternar('cartao', true);
+      alternar('btn-sair', true);
+
+      let titulo = "", detalhe = "";
+      if (res.estado === 'escalado') {
+        titulo = res.loja || "Sem loja";
+        detalhe = `Diária ${formatarMoeda(res.diaria)}`;
+      } else if (res.estado === 'trabalhando') {
+        titulo = `Trabalhando desde ${res.entrada}`;
+        detalhe = res.loja;
+      } else if (res.estado === 'concluido') {
+        titulo = "Expediente encerrado";
+        detalhe = `Das ${res.entrada} às ${res.saida}`;
+      } else {
+        guardarToken("");
+        titulo = "Você não está escalado hoje";
+        detalhe = res.proximo
+          ? `Próximo dia: ${dataBr(res.proximo.data)}, ${res.proximo.loja}`
+          : "Fale com o gerente se isso estiver errado.";
+      }
+      preencher('cartao-rotulo', `Hoje, ${dataBr(res.hoje)}`);
+      preencher('cartao-titulo', titulo);
+      preencher('cartao-detalhe', detalhe);
+
+      if (textoAcao[res.estado]) {
+        botao.innerText = textoAcao[res.estado];
+        botao.className = `w-full rounded-2xl font-bold text-white text-base disabled:opacity-60 ${res.estado === 'escalado' ? 'bg-pink-600' : 'bg-zinc-700'}`;
+      } else {
+        botao.className = "hidden";
+      }
+    }
+
+    function falhaConexao() {
+      botao.disabled = false;
+      btnEntrar.disabled = false;
+      btnEntrar.innerText = "Entrar";
+      if (textoAcao[estadoAtual]) botao.innerText = textoAcao[estadoAtual];
+      if (!estadoAtual && document.getElementById('form-cpf').classList.contains('hidden')) mostrarLogin();
+      mostrarErro("Sem conexão com o servidor. Tente de novo.");
+    }
+
+    campoCpf.addEventListener('input', function() {
+      const d = campoCpf.value.replace(/\D/g, '').slice(0, 11);
+      let t = d.slice(0, 3);
+      if (d.length > 3) t += '.' + d.slice(3, 6);
+      if (d.length > 6) t += '.' + d.slice(6, 9);
+      if (d.length > 9) t += '-' + d.slice(9);
+      campoCpf.value = t;
+    });
+
+    document.getElementById('form-cpf').addEventListener('submit', function(ev) {
+      ev.preventDefault();
+      if (btnEntrar.disabled) return;
+      const cpf = campoCpf.value.replace(/\D/g, '');
+      if (cpf.length !== 11) return mostrarErro("Digite os 11 números do CPF.");
+      btnEntrar.disabled = true;
+      btnEntrar.innerHTML = '<span class="giro"></span>Entrando...';
+      mostrarErro("");
+      google.script.run.withFailureHandler(falhaConexao).withSuccessHandler(function(res) {
+        btnEntrar.disabled = false;
+        btnEntrar.innerText = "Entrar";
+        if (res.error) return mostrarErro(res.error);
+        mostrarSituacao(res);
+      }).loginTaxeiro(cpf, idAparelho());
+    });
+
+    botao.addEventListener('click', function() {
+      if (botao.disabled || !funcaoAcao[estadoAtual]) return;
+      botao.disabled = true;
+      botao.innerHTML = '<span class="giro"></span>Registrando...';
+      google.script.run.withFailureHandler(falhaConexao).withSuccessHandler(mostrarSituacao)[funcaoAcao[estadoAtual]](lerToken());
+    });
+
+    document.getElementById('btn-sair').addEventListener('click', function() { mostrarLogin(); });
+
+    if (lerToken()) google.script.run.withFailureHandler(falhaConexao).withSuccessHandler(mostrarSituacao).getSituacaoPonto(lerToken());
+    else mostrarLogin();
+  </script>
+</body>
+</html>
