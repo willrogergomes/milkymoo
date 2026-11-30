@@ -1,3 +1,4 @@
+// Publicado pelo Cloudflare Workers Builds a cada envio na main (pasta raiz: worker).
 {
   "name": "milkymoo-api",
   "main": "dist/worker.js",
