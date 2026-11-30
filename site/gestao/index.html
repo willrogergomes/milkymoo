@@ -465,7 +465,7 @@
         if (navGerente) navGerente.classList.remove('hidden');
         if (btnLogout) btnLogout.classList.remove('hidden');
         if (headerSub) headerSub.innerText = `Painel • ${sessaoSalva}`;
-        mudarAba('funcionarios');
+        mudarAba(abaDoEndereco(), true);
       };
 
       const salvos = lerDadosLocais();
@@ -478,7 +478,49 @@
       }
     }
 
-    function mudarAba(tab) {
+    // --- ENDEREÇO (#aba/secao) ---
+    // A aba e a seção abertas ficam no endereço (ex.: /gestao/#financeiro/contas),
+    // assim atualizar a página volta para o mesmo lugar e o "voltar" do celular troca de aba.
+    const ABAS_PAINEL = ['funcionarios', 'financeiro', 'compras', 'config'];
+    const SECOES_PAINEL = { funcionarios: ['lista', 'escala'], financeiro: ['diarias', 'contas'], compras: ['pedidos', 'compras', 'produtos', 'campanhas'] };
+
+    function secaoDaAba(aba) {
+      if (aba === 'funcionarios') return memoria.secaoEquipe;
+      if (aba === 'financeiro') return memoria.secaoFinanceiro;
+      if (aba === 'compras') return memoria.secaoEstoque || 'pedidos';
+      return '';
+    }
+
+    // Lê o endereço, já ajusta a seção guardada e devolve a aba (Equipe se não houver nada válido)
+    function abaDoEndereco() {
+      let partes = [];
+      try { partes = decodeURIComponent(location.hash.replace(/^#/, '')).split('/'); } catch (e) {}
+      const aba = partes[0], secao = partes[1];
+      if (ABAS_PAINEL.indexOf(aba) < 0) return 'funcionarios';
+      if (secao && (SECOES_PAINEL[aba] || []).indexOf(secao) >= 0) {
+        if (aba === 'funcionarios') memoria.secaoEquipe = secao;
+        if (aba === 'financeiro') memoria.secaoFinanceiro = secao;
+        if (aba === 'compras') memoria.secaoEstoque = secao;
+      }
+      return aba;
+    }
+
+    // novaEntrada = true cria um passo no histórico (botão voltar); false só corrige o endereço atual
+    function gravarEndereco(novaEntrada) {
+      if (memoria.publico || !memoria.abaAtual) return;
+      const secao = secaoDaAba(memoria.abaAtual);
+      const destino = '#' + memoria.abaAtual + (secao ? '/' + secao : '');
+      if (location.hash === destino) return;
+      try { history[novaEntrada ? 'pushState' : 'replaceState'](null, '', destino); } catch (e) {}
+    }
+
+    window.addEventListener('popstate', function () {
+      const nav = document.getElementById('nav-gerente');
+      if (memoria.publico || !nav || nav.classList.contains('hidden')) return;
+      mudarAba(abaDoEndereco(), true);
+    });
+
+    function mudarAba(tab, peloEndereco) {
       ['view-funcionarios', 'view-financeiro', 'view-compras', 'view-config'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.classList.add('hidden');
@@ -495,7 +537,9 @@
         }
       });
       
+      const trocouAba = memoria.abaAtual !== tab;
       memoria.abaAtual = tab;
+      gravarEndereco(!peloEndereco && trocouAba);
       if (memoria.carregadoEm) {
         renderizarAba(tab);
         atualizarEmSegundoPlano();
@@ -591,7 +635,7 @@ renderizarSecaoComprasGerente();
           usuarioInput.value = "";
           pinInput.value = "";
 
-          mudarAba('funcionarios');
+          mudarAba(abaDoEndereco(), true);
         })
         .loginGerente(usuario, pin, idAparelho());
     }
@@ -873,6 +917,7 @@ renderizarSecaoComprasGerente();
       document.getElementById('equipe-btn-escala').className = secao === 'escala' ? ativo : inativo;
       if (secao === 'escala') renderizarEscala();
       else renderizarListaFuncionarios();
+      gravarEndereco(false);
     }
 
     function segundaDaSemana(d) {
@@ -1890,6 +1935,7 @@ renderizarSecaoComprasGerente();
 
     function aplicarSecaoEstoque(secao) {
       memoria.secaoEstoque = secao;
+      gravarEndereco(false);
       document.getElementById('estoque-secao-pedidos').classList.toggle('hidden', secao !== 'pedidos');
       document.getElementById('estoque-secao-produtos').classList.toggle('hidden', secao !== 'produtos');
       document.getElementById('estoque-secao-campanhas').classList.toggle('hidden', secao !== 'campanhas');
@@ -2137,6 +2183,7 @@ renderizarSecaoComprasGerente();
       document.getElementById('fin-btn-diarias').className = secao === 'diarias' ? ativo : inativo;
       document.getElementById('fin-btn-contas').className = secao === 'contas' ? ativo : inativo;
       if (secao === 'contas') renderizarContas();
+      gravarEndereco(false);
     }
 
     // Conta paga é filtrada pela data do pagamento; as outras, pelo vencimento
