@@ -1,0 +1,5 @@
+node_modules/
+*.json.bak
+milkymoo-exportacao-*.json
+chave*.json
+*firebase*adminsdk*.json
