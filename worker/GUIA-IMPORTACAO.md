@@ -15,7 +15,7 @@ No Worker: **Settings > Variables and Secrets > Add**. Crie estes, como tipo **S
 | `FIREBASE_CONTA` | o **conteúdo inteiro** do arquivo JSON da chave do Firebase (abra no Bloco de Notas, copie tudo e cole) |
 | `IMPORT_TOKEN` | uma senha longa inventada por você (20+ caracteres). Você vai digitá-la na página de importação |
 
-E, como tipo **Text** (opcional por enquanto): `ORIGEM_PERMITIDA` = o endereço do seu site (ex.: `https://withered-bush-0c5a.willrogergomes.workers.dev`). Em branco, qualquer site pode chamar o Worker, o que é aceitável só durante os testes.
+E, como tipo **Text** (opcional por enquanto): `ORIGEM_PERMITIDA` = o endereço do seu site (ex.: `https://milky-moo.willrogergomes.workers.dev`). Em branco, qualquer site pode chamar o Worker, o que é aceitável só durante os testes.
 Depois de salvar, faça **Deploy** de novo se a Cloudflare pedir.
 
 Nunca coloque a chave do Firebase em arquivo do site nem me envie.
