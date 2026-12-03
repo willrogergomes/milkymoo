@@ -76,9 +76,38 @@ assert.equal(prox.vencimento, proximoMes(deslocarData(hoje, 5))); assert.equal(p
 r = await chamar("pagarContaDrive", will, "C0");
 assert.equal(r.contas.length, nContas + 1);
 
+// ---- comprovante de pagamento ----
+const FOTO = "data:image/jpeg;base64," + "A".repeat(2000);
+// conta aberta não aceita anexo avulso; pagar com foto paga e anexa de uma vez
+assert.match((await chamar("anexarComprovanteDrive", will, "CONTA1", FOTO)).error, /paga antes/);
+assert.match((await chamar("pagarContaDrive", will, "CONTA1", "nao-e-imagem")).error, /inválido/);
+assert.equal((await chamar("getDadosCompletos", will, "")).contas.find((c) => c.id === "CONTA1").status, "Aberta"); // foto ruim não paga
+assert.match((await chamar("pagarContaDrive", will, "CONTA1", "data:image/jpeg;base64," + "A".repeat(800000))).error, /grande/);
+r = await chamar("pagarContaDrive", will, "CONTA1", FOTO);
+c1 = r.contas.find((c) => c.id === "CONTA1");
+assert.equal(c1.status, "Paga"); assert.equal(c1.comprovante, hoje);
+assert.equal(c1.imagem, undefined); // a foto não vai na lista de contas
+let comp = await chamar("verComprovanteDrive", will, "CONTA1");
+assert.equal(comp.imagem, FOTO); assert.equal(comp.enviadoPor, "Willian"); assert.equal(comp.enviadoEm, hoje);
+// trocar o comprovante de uma conta já paga
+const FOTO2 = "data:image/jpeg;base64," + "B".repeat(1000);
+r = await chamar("anexarComprovanteDrive", will, "CONTA1", FOTO2);
+assert.equal(r.success, true);
+assert.equal((await chamar("verComprovanteDrive", will, "CONTA1")).imagem, FOTO2);
+// editar a conta mantém a marca; reabrir também (o histórico fica)
+r = await chamar("salvarContaDrive", will, { ...base, valor: 320 });
+assert.equal(r.contas.find((c) => c.id === "CONTA1").comprovante, hoje);
+r = await chamar("reabrirContaDrive", will, "CONTA1");
+assert.equal(r.contas.find((c) => c.id === "CONTA1").comprovante, hoje);
+assert.match((await chamar("verComprovanteDrive", will, "C0")).error, /ainda não tem/);
+assert.match((await chamar("verComprovanteDrive", will, "../meta/versao")).error, /inválida/);
+assert.equal((await chamar("verComprovanteDrive", "token-ruim", "CONTA1")).sessaoExpirada, true);
+assert.ok(await banco.ler("comprovantes/CONTA1"));
+
 // ---- excluir / inexistente ----
 r = await chamar("excluirContaDrive", will, "CONTA1");
 assert.ok(!r.contas.some((c) => c.id === "CONTA1"));
+assert.equal(await banco.ler("comprovantes/CONTA1"), null); // o comprovante sai junto
 r = await chamar("excluirContaDrive", will, "NAO-EXISTE");
 assert.equal(r.success, true);
 

@@ -3,5 +3,7 @@
   "name": "milkymoo-api",
   "main": "dist/worker.js",
   "compatibility_date": "2025-01-01",
-  "keep_vars": true
+  "keep_vars": true,
+  // Exigido pelo "npx wrangler preview" que o Cloudflare roda nos ramos de PR (pode ficar vazio)
+  "previews": {}
 }

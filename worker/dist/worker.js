@@ -1203,16 +1203,19 @@ async function salvarContaDrive(ctx, token, data) {
     api.colocar({
       id, descricao: txt(data.descricao), loja: txt(data.loja), categoria: txt(data.categoria), valor, vencimento: data.vencimento,
       status: achada ? achada.conta.status : "Aberta", dataPagamento: achada ? achada.conta.dataPagamento : "",
-      recorrente: !!data.recorrente, linhaPagamento: txt(data.linhaPagamento)
+      recorrente: !!data.recorrente, linhaPagamento: txt(data.linhaPagamento),
+      ...(achada && achada.conta.comprovante ? { comprovante: achada.conta.comprovante } : {})
     });
   });
   await registrarLog(ctx, sessao.nome, existia ? "Editou a conta" : "Criou a conta", '"' + txt(data.descricao) + '" | ' + reais(valor));
   return sucesso(r.versao, { contas: await lerContas(ctx) });
 }
 
-async function pagarContaDrive(ctx, token, id) {
+async function pagarContaDrive(ctx, token, id, imagem) {
   const sessao = await exigirSessao(ctx, token);
   id = txt(id);
+  // O comprovante é conferido antes de pagar, para não pagar e depois recusar a foto
+  if (imagem) conferirComprovante(id, imagem);
   let paga = null;
   const r = await mudarContas(ctx, [], (api) => {
     const achada = api.achar(id);
@@ -1228,6 +1231,12 @@ async function pagarContaDrive(ctx, token, id) {
     }
   });
   if (paga) await registrarLog(ctx, sessao.nome, "Marcou a conta como paga", '"' + paga.descricao + '" | ' + reais(paga.valor));
+  if (imagem) {
+    // Dois toques seguidos: a conta já estava paga, mas o comprovante enviado ainda vale
+    const v = await guardarComprovante(ctx, sessao, id, imagem);
+    if (v.erro) throw falha(v.erro);
+    return sucesso(v.versao || r.versao, { contas: await lerContas(ctx) });
+  }
   return sucesso(r.versao, { contas: await lerContas(ctx) });
 }
 
@@ -1255,8 +1264,63 @@ async function excluirContaDrive(ctx, token, id) {
     alvo = achada ? achada.conta : null;
     if (achada) api.remover(id);
   });
+  if (alvo && alvo.comprovante) await ctx.banco.gravar([{ caminho: caminhoComprovante(id), apagar: true }]);
   if (alvo) await registrarLog(ctx, sessao.nome, "Excluiu a conta", '"' + alvo.descricao + '"');
   return sucesso(r.versao, { contas: await lerContas(ctx) });
+}
+
+// ---------- Comprovantes de pagamento ----------
+// Cada comprovante é um documento próprio (comprovantes/<id da conta>), com a foto já reduzida pelo celular.
+// Fica fora de contas/AAAA para o painel não baixar as fotos toda vez; só lê quando alguém abre o comprovante.
+// A conta guarda só a marca "comprovante" (data do envio), para a lista mostrar o ícone.
+const LIMITE_COMPROVANTE = 700000; // caracteres da imagem em base64 (cerca de 500 KB)
+const caminhoComprovante = (id) => "comprovantes/" + id;
+
+function conferirComprovante(id, imagem) {
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(id)) throw falha("Conta inválida. Atualize a página.");
+  if (typeof imagem !== "string" || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(imagem)) throw falha("Comprovante inválido. Escolha uma foto.");
+  if (imagem.length > LIMITE_COMPROVANTE) throw falha("A foto do comprovante ficou grande demais. Tente outra foto.");
+}
+
+// Grava a foto e marca a conta. Devolve { versao } ou { erro }.
+async function guardarComprovante(ctx, sessao, id, imagem) {
+  const hoje = hojeTexto(ctx.env);
+  let conta = null;
+  const r = await mudarContas(ctx, [], (api) => {
+    const achada = api.achar(id);
+    conta = achada ? achada.conta : null;
+    if (!achada || achada.conta.status !== "Paga") return;
+    api.remover(id);
+    api.colocar({ ...achada.conta, comprovante: hoje });
+  });
+  if (!conta) return { erro: "Conta não encontrada. Atualize a página." };
+  if (conta.status !== "Paga") return { erro: "Marque a conta como paga antes de anexar o comprovante." };
+  await ctx.banco.gravar([{ caminho: caminhoComprovante(id), dados: {
+    contaId: id, descricao: conta.descricao, valor: conta.valor, dataPagamento: conta.dataPagamento,
+    imagem, enviadoPor: sessao.nome, enviadoEm: hoje
+  } }]);
+  await registrarLog(ctx, sessao.nome, conta.comprovante ? "Trocou o comprovante" : "Anexou comprovante", '"' + conta.descricao + '" | ' + reais(conta.valor));
+  return { versao: r.versao };
+}
+
+// Anexa (ou troca) o comprovante de uma conta que já está paga
+async function anexarComprovanteDrive(ctx, token, id, imagem) {
+  const sessao = await exigirSessao(ctx, token);
+  id = txt(id);
+  conferirComprovante(id, imagem);
+  const v = await guardarComprovante(ctx, sessao, id, imagem);
+  if (v.erro) throw falha(v.erro);
+  return sucesso(v.versao, { contas: await lerContas(ctx) });
+}
+
+async function verComprovanteDrive(ctx, token, id) {
+  await exigirSessao(ctx, token);
+  id = txt(id);
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(id)) throw falha("Conta inválida. Atualize a página.");
+  const doc = await ctx.banco.ler(caminhoComprovante(id));
+  if (!doc || !doc.dados.imagem) throw falha("Esta conta ainda não tem comprovante.");
+  const d = doc.dados;
+  return { success: true, imagem: d.imagem, enviadoPor: d.enviadoPor || "", enviadoEm: d.enviadoEm || "" };
 }
 
 // Contagens de estoque enviadas pelas lojas (e conferência pelo painel).
@@ -1401,7 +1465,7 @@ const FUNCOES = {
   getDadosCompletos, getDadosPublicosCompras, getContagemLoja,
   salvarFuncionarioDrive, excluirFuncionarioDrive, salvarLojaDrive, excluirLojaDrive, salvarGerenteDrive, excluirGerenteDrive, salvarConfiguracoesDrive, encerrarSessoesDrive, trocarChaveComprasDrive, salvarCampanhaDrive, excluirCampanhaDrive, salvarProdutoDrive, excluirProdutoDrive,
   definirEscalaDrive, copiarSemanaEscalaDrive, lancarDiariaDrive, desfazerLancamentoDrive, iniciarExpediente, encerrarExpediente,
-  salvarContaDrive, pagarContaDrive, reabrirContaDrive, excluirContaDrive,
+  salvarContaDrive, pagarContaDrive, reabrirContaDrive, excluirContaDrive, anexarComprovanteDrive, verComprovanteDrive,
   enviarPedidoCompras, marcarPedidoDrive, excluirPedidoDrive
 };
 

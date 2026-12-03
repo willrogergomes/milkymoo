@@ -16,6 +16,7 @@ O plano gratuito do Firestore conta **leituras por documento** (cerca de 50 mil 
 | `escala/AAAA-MM` | `itens`: data, empId, loja, tipo | Escala |
 | `ponto/AAAA-MM` | `itens`: id, empId, nome, loja, data, entrada, saida, status, tipo | Ponto + Ponto Historico |
 | `contas/AAAA` | `itens`: contas a pagar do ano (vencimento) | Contas |
+| `comprovantes/<id da conta>` | foto do comprovante de pagamento (JPEG reduzido no celular, até ~500 KB em base64), quem enviou e quando. A conta guarda só a marca `comprovante` (data). Lido só ao abrir o comprovante | novo |
 | `pedidos/recentes` | os 100 envios de contagem mais recentes (inclui o último de cada loja) | Pedidos |
 | `pedidos_historico/AAAA-MM` | envios antigos | Pedidos Historico |
 | `auditoria/AAAA-MM-DD` | `itens`: quando, quem, ação, detalhe | Auditoria |
@@ -38,5 +39,6 @@ O plano gratuito do Firestore conta **leituras por documento** (cerca de 50 mil 
 
 ## Gravações (fase 3b)
 - **contas/AAAA**: janela de leitura ano-1..ano+1 mais `contas/sem-data`. Editar o vencimento move a conta para o documento do novo ano. Conta recorrente gera o mês seguinte ao ser paga (dia 31 vira o último dia do mês). Pagar duas vezes não duplica.
+- **comprovantes/<id>**: pagar pode levar uma foto junto (`pagarContaDrive(token, id, imagem)`); `anexarComprovanteDrive` anexa ou troca a foto de uma conta já paga; `verComprovanteDrive` devolve a foto. Reabrir a conta mantém o comprovante (histórico); excluir a conta apaga o comprovante.
 - **pedidos/recentes**: até 100 pedidos (sempre o último de cada loja). O excesso vai para `pedidos_historico/AAAA-MM`. Reenvio do mesmo id não duplica. Limites: 200 envios/10 min no total e 20/10 min por loja.
 - A versão (`meta/versao`) só sobe quando algo realmente muda; o fechamento diário de pontos esquecidos só sobe a versão se fechar algum.

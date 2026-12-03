@@ -2372,6 +2372,9 @@ renderizarSecaoComprasGerente();
               <span class="text-base font-extrabold text-white whitespace-nowrap">${formatarMoeda(x.valor)}</span>
             </div>
             ${x.linhaPagamento && !paga ? `<button onclick="copiarLinhaPagamento('${escaparHtml(x.id)}', this)" class="w-full bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-sm font-bold rounded-xl"><i class="fa-regular fa-copy mr-1"></i> Copiar linha de pagamento</button>` : ''}
+            ${paga ? (x.comprovante
+              ? `<button onclick="verComprovante('${escaparHtml(x.id)}')" class="w-full bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-300 text-sm font-bold rounded-xl"><i class="fa-solid fa-receipt mr-1"></i> Ver comprovante</button>`
+              : `<button onclick="abrirModalPagamento('${escaparHtml(x.id)}', 'anexar')" class="w-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm font-bold rounded-xl"><i class="fa-solid fa-paperclip mr-1"></i> Anexar comprovante</button>`) : ''}
             <div class="flex items-center justify-between gap-2 border-t border-zinc-800 pt-3">
               ${selo}
               <div class="flex items-center gap-2 shrink-0">
@@ -2669,10 +2672,156 @@ renderizarSecaoComprasGerente();
       });
     }
 
-    function pagarConta(id) {
+    // ---------- Pagamento e comprovante ----------
+    // O comprovante é opcional. A foto é reduzida aqui no celular (JPEG leve, mas legível) antes de enviar.
+    const comprovanteEdicao = { modo: '', id: '', imagem: '' };
+    const comprovantesVistos = {};
+
+    function pagarConta(id) { abrirModalPagamento(id, 'pagar'); }
+
+    function abrirModalPagamento(id, modo) {
       const x = memoria.contas.find(c => c.id === id);
-      if (!x || !confirm(`Confirmar pagamento de "${x.descricao}", ${formatarMoeda(x.valor)}?`)) return;
-      servidor(aplicarRespostaContas).pagarContaDrive(tokenSessao(), id);
+      if (!x) return;
+      comprovanteEdicao.modo = modo;
+      comprovanteEdicao.id = id;
+      comprovanteEdicao.imagem = '';
+      document.getElementById('pag-titulo').innerText = modo === 'pagar' ? 'Confirmar pagamento' : (x.comprovante ? 'Trocar comprovante' : 'Anexar comprovante');
+      document.getElementById('pag-conta').innerText = `${x.descricao} | ${formatarMoeda(x.valor)}`;
+      document.getElementById('pag-dica').innerText = modo === 'pagar'
+        ? 'Comprovante (opcional): tire uma foto ou escolha o print do banco.'
+        : 'Tire uma foto ou escolha o print do comprovante.';
+      document.getElementById('btn-confirmar-pagamento').innerText = modo === 'pagar' ? 'Confirmar pagamento' : 'Salvar comprovante';
+      mostrarPreviaComprovante('');
+      document.getElementById('modal-pagamento').classList.remove('hidden');
+    }
+
+    function fecharModalPagamento() {
+      document.getElementById('modal-pagamento').classList.add('hidden');
+      comprovanteEdicao.imagem = '';
+      mostrarPreviaComprovante('');
+    }
+
+    function mostrarPreviaComprovante(texto) {
+      const previa = document.getElementById('pag-previa');
+      const img = document.getElementById('pag-previa-img');
+      const status = document.getElementById('pag-status');
+      if (comprovanteEdicao.imagem) {
+        img.src = comprovanteEdicao.imagem;
+        previa.classList.remove('hidden');
+      } else {
+        img.removeAttribute('src');
+        previa.classList.add('hidden');
+      }
+      status.innerText = texto || '';
+      status.classList.toggle('hidden', !texto);
+    }
+
+    function removerFotoComprovante() {
+      comprovanteEdicao.imagem = '';
+      mostrarPreviaComprovante('');
+    }
+
+    function carregarImagemDoArquivo(arquivo) {
+      return new Promise((resolve, reject) => {
+        const endereco = URL.createObjectURL(arquivo);
+        const imagem = new Image();
+        imagem.onload = () => { URL.revokeObjectURL(endereco); resolve(imagem); };
+        imagem.onerror = () => { URL.revokeObjectURL(endereco); reject(new Error('imagem')); };
+        imagem.src = endereco;
+      });
+    }
+
+    // Reduz até caber em ~220 KB: lado menor até 1000 px e lado maior até 2000 px (prints de banco são compridos)
+    async function reduzirComprovante(arquivo) {
+      const imagem = await carregarImagemDoArquivo(arquivo);
+      const w = imagem.naturalWidth || imagem.width, h = imagem.naturalHeight || imagem.height;
+      if (!w || !h) throw new Error('imagem');
+      let escala = Math.min(1, 1000 / Math.min(w, h), 2000 / Math.max(w, h));
+      let qualidade = 0.6;
+      let dados = '';
+      for (let i = 0; i < 7; i++) {
+        const tela = document.createElement('canvas');
+        tela.width = Math.max(1, Math.round(w * escala));
+        tela.height = Math.max(1, Math.round(h * escala));
+        const c = tela.getContext('2d');
+        c.fillStyle = '#fff';
+        c.fillRect(0, 0, tela.width, tela.height);
+        c.drawImage(imagem, 0, 0, tela.width, tela.height);
+        dados = tela.toDataURL('image/jpeg', qualidade);
+        tela.width = tela.height = 0; // libera memória no celular
+        if (dados.length <= 300000) return dados;
+        escala *= 0.85;
+        qualidade = Math.max(0.4, qualidade - 0.05);
+      }
+      if (dados.length > 650000) throw new Error('grande');
+      return dados;
+    }
+
+    async function escolherFotoComprovante(campo) {
+      const arquivo = campo.files && campo.files[0];
+      campo.value = "";
+      if (!arquivo) return;
+      if (arquivo.type && !arquivo.type.startsWith('image/')) {
+        mostrarPreviaComprovante('Escolha uma imagem (foto ou print). PDF ainda não é aceito.');
+        return;
+      }
+      mostrarPreviaComprovante('Preparando a foto...');
+      try {
+        comprovanteEdicao.imagem = await reduzirComprovante(arquivo);
+        mostrarPreviaComprovante(`Foto pronta (${Math.max(1, Math.round(comprovanteEdicao.imagem.length * 0.75 / 1024))} KB).`);
+      } catch (e) {
+        comprovanteEdicao.imagem = '';
+        mostrarPreviaComprovante('Não consegui abrir esta imagem. Tente outra foto ou um print da tela.');
+      }
+    }
+
+    function confirmarPagamento() {
+      const { modo, id, imagem } = comprovanteEdicao;
+      if (modo === 'anexar' && !imagem) return alert("Escolha a foto do comprovante.");
+      const botao = document.getElementById('btn-confirmar-pagamento');
+      if (botao.disabled) return;
+      botao.disabled = true;
+      const textoBotao = botao.innerText;
+      botao.innerText = imagem ? "Enviando..." : "Salvando...";
+      const liberar = () => { botao.disabled = false; botao.innerText = textoBotao; };
+      const aoResponder = res => {
+        if (res && res.success) {
+          if (imagem) comprovantesVistos[id] = null; // força ler o novo na próxima vez
+          fecharModalPagamento();
+        }
+        aplicarRespostaContas(res);
+      };
+      if (modo === 'pagar') {
+        if (imagem) servidor(aoResponder, false, liberar).pagarContaDrive(tokenSessao(), id, imagem);
+        else servidor(aoResponder, false, liberar).pagarContaDrive(tokenSessao(), id);
+      } else {
+        servidor(aoResponder, false, liberar).anexarComprovanteDrive(tokenSessao(), id, imagem);
+      }
+    }
+
+    function verComprovante(id) {
+      const x = memoria.contas.find(c => c.id === id);
+      if (!x) return;
+      const mostrar = res => {
+        if (!(res && res.success)) { if (res && res.error) alert(res.error); return; }
+        comprovantesVistos[id] = res;
+        document.getElementById('comp-conta').innerText = `${x.descricao} | ${formatarMoeda(x.valor)}`;
+        document.getElementById('comp-info').innerText = `Pago em ${dataBr(x.dataPagamento)}` +
+          (res.enviadoPor ? ` | comprovante enviado por ${res.enviadoPor}` : '') + (res.enviadoEm ? ` em ${dataBr(res.enviadoEm)}` : '');
+        document.getElementById('comp-img').src = res.imagem;
+        const baixar = document.getElementById('comp-baixar');
+        baixar.href = res.imagem;
+        baixar.download = `comprovante-${(x.descricao || 'conta').replace(/[^\w-]+/g, '-').slice(0, 40)}-${x.dataPagamento || ''}.jpg`;
+        document.getElementById('comp-trocar').onclick = () => { fecharModalComprovante(); abrirModalPagamento(id, 'anexar'); };
+        document.getElementById('modal-comprovante').classList.remove('hidden');
+      };
+      if (comprovantesVistos[id]) return mostrar(comprovantesVistos[id]);
+      servidor(mostrar).verComprovanteDrive(tokenSessao(), id);
+    }
+
+    function fecharModalComprovante() {
+      document.getElementById('modal-comprovante').classList.add('hidden');
+      document.getElementById('comp-img').removeAttribute('src');
     }
 
     function reabrirConta(id) {
@@ -3579,6 +3728,46 @@ renderizarSecaoComprasGerente();
       <div class="pt-2 flex gap-3">
         <button onclick="fecharModalConta()" class="flex-1 py-3.5 bg-zinc-800 text-zinc-300 font-bold rounded-2xl text-sm">Cancelar</button>
         <button id="btn-salvar-conta" onclick="salvarConta()" class="flex-1 py-3.5 bg-pink-600 disabled:opacity-60 text-white font-bold rounded-2xl text-sm shadow">Salvar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE PAGAMENTO (com comprovante opcional) -->
+  <div id="modal-pagamento" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+    <div class="glass-card w-full max-w-sm rounded-3xl p-6 border border-zinc-800 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
+      <div class="flex justify-between border-b border-zinc-800 pb-3"><h3 id="pag-titulo" class="font-bold text-white text-base">Confirmar pagamento</h3><button onclick="fecharModalPagamento()" aria-label="Fechar" class="text-zinc-400 text-lg"><i class="fa-solid fa-xmark"></i></button></div>
+      <p id="pag-conta" class="text-sm font-bold text-white"></p>
+      <div class="space-y-2 text-sm">
+        <p id="pag-dica" class="text-xs text-zinc-400"></p>
+        <div class="grid grid-cols-2 gap-2">
+          <label class="flex items-center justify-center gap-2 py-3 bg-zinc-800 text-zinc-200 font-bold rounded-2xl text-sm cursor-pointer"><i class="fa-solid fa-camera"></i> Tirar foto<input type="file" accept="image/*" capture="environment" onchange="escolherFotoComprovante(this)" class="hidden"></label>
+          <label class="flex items-center justify-center gap-2 py-3 bg-zinc-800 text-zinc-200 font-bold rounded-2xl text-sm cursor-pointer"><i class="fa-regular fa-image"></i> Da galeria<input type="file" accept="image/*" onchange="escolherFotoComprovante(this)" class="hidden"></label>
+        </div>
+        <div id="pag-previa" class="hidden relative">
+          <img id="pag-previa-img" alt="Prévia do comprovante" class="w-full max-h-64 object-contain rounded-2xl border border-zinc-700 bg-white">
+          <button onclick="removerFotoComprovante()" aria-label="Remover foto" class="absolute top-2 right-2 w-9 h-9 bg-black/70 text-white rounded-full"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <p id="pag-status" class="hidden text-xs text-zinc-400"></p>
+      </div>
+      <div class="pt-2 flex gap-3">
+        <button onclick="fecharModalPagamento()" class="flex-1 py-3.5 bg-zinc-800 text-zinc-300 font-bold rounded-2xl text-sm">Cancelar</button>
+        <button id="btn-confirmar-pagamento" onclick="confirmarPagamento()" class="flex-1 py-3.5 bg-emerald-600 disabled:opacity-60 text-white font-bold rounded-2xl text-sm shadow">Confirmar pagamento</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DO COMPROVANTE -->
+  <div id="modal-comprovante" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+    <div class="glass-card w-full max-w-md rounded-3xl p-5 border border-zinc-800 space-y-3 shadow-2xl max-h-[94vh] flex flex-col">
+      <div class="flex justify-between border-b border-zinc-800 pb-3"><h3 class="font-bold text-white text-base">Comprovante</h3><button onclick="fecharModalComprovante()" aria-label="Fechar" class="text-zinc-400 text-lg"><i class="fa-solid fa-xmark"></i></button></div>
+      <div>
+        <p id="comp-conta" class="text-sm font-bold text-white"></p>
+        <p id="comp-info" class="text-xs text-zinc-400 mt-0.5"></p>
+      </div>
+      <div class="overflow-auto rounded-2xl border border-zinc-700 bg-white min-h-0 flex-1"><img id="comp-img" alt="Comprovante de pagamento" class="w-full"></div>
+      <div class="flex gap-3">
+        <button id="comp-trocar" class="flex-1 py-3 bg-zinc-800 text-zinc-300 font-bold rounded-2xl text-sm"><i class="fa-solid fa-arrows-rotate mr-1"></i> Trocar</button>
+        <a id="comp-baixar" class="flex-1 py-3 bg-pink-600 text-white font-bold rounded-2xl text-sm text-center"><i class="fa-solid fa-download mr-1"></i> Baixar</a>
       </div>
     </div>
   </div>
