@@ -19,7 +19,7 @@ Ficam só no painel do Cloudflare (Worker `milkymoo-api`): `FIREBASE_CONTA` (cha
 `cd worker && for t in firestore importacao worker acesso cadastros escalaPonto contas-pedidos; do node test/$t.test.mjs; done` (simulador de Firestore em memória). Rode tudo antes de mexer no `dist/worker.js`.
 
 ## Deploy
-Cloudflare conectado ao GitHub (Workers Builds): pasta raiz `site` para o site e `worker` para a API (`wrangler.jsonc` em cada uma). O Root directory precisa estar assim nas abas Production e Previews Base (com `/` o build falha). Os ramos de PR rodam `npx wrangler preview`, que exige `"previews": {}` no `wrangler.jsonc`. Commit em `main` publica. Se alterar `worker/src`, regenere e comite o `dist/worker.js`. Suba `sw.js` (variável VERSAO) quando mudar o site para forçar atualização nos celulares.
+Cloudflare conectado ao GitHub (Workers Builds): pasta raiz `site` para o site e `worker` para a API (`wrangler.jsonc` em cada uma). O Root directory precisa estar assim nas abas Production e Previews Base (com `/` o build falha). Os ramos de PR rodam `npx wrangler versions upload` (prévia sem publicar); o `"previews": {}` no `wrangler.jsonc` fica para o caso de voltar a usar `npx wrangler preview`. Commit em `main` publica. Se alterar `worker/src`, regenere e comite o `dist/worker.js`. Suba `sw.js` (variável VERSAO) quando mudar o site para forçar atualização nos celulares.
 
 ## Estado atual
 - Migração concluída até: leitura, todas as gravações, importação dos dados reais (feita em 29/11/2026), apps separados, ajustes (sem botão "copiar semana anterior", categoria padrão Insumos, lista de produtos recolhida).
