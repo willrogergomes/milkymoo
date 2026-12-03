@@ -2409,8 +2409,10 @@ renderizarSecaoComprasGerente();
       else copiarManual();
     }
 
-    // --- LEITURA DE BOLETO POR FOTO ---
-    // Tudo roda no aparelho: a foto não é enviada a nenhum servidor.
+    // --- LEITURA DE BOLETO (CÂMERA, FOTO, GALERIA E DIGITAÇÃO) ---
+    // Tudo roda no aparelho: a imagem não é enviada a nenhum servidor.
+    // Câmera e foto leem o CÓDIGO DE BARRAS (as barras) ou o QR do Pix, não os números impressos.
+    // Os números podem ser digitados ou colados: são conferidos pelos dígitos verificadores.
     function modulo10Boleto(numeros) {
       let soma = 0, peso = 2;
       for (let i = numeros.length - 1; i >= 0; i--) {
@@ -2480,6 +2482,120 @@ renderizarSecaoComprasGerente();
       };
     }
 
+    // Confere os números digitados: código de barras (44), linha digitável de banco (47)
+    // ou de conta de consumo e tributo (48, começa com 8).
+    // Devolve a leitura, { erro } quando algum número não confere, ou null se ainda está incompleto.
+    function conferirCodigoDigitado(texto, hoje) {
+      const d = String(texto || "").replace(/\D/g, '');
+      if (d.length === 44) return interpretarCodigoBoleto(d, hoje) || { erro: "Código de barras com número errado. Confira." };
+      if (d.length === 47 && d[0] !== '8') {
+        const campos = [d.slice(0, 10), d.slice(10, 21), d.slice(21, 32)];
+        for (let i = 0; i < 3; i++) {
+          if (modulo10Boleto(campos[i].slice(0, -1)) !== Number(campos[i].slice(-1))) return { erro: `Tem número errado no ${i + 1}º bloco. Confira esse trecho.` };
+        }
+        const codigo = d.slice(0, 4) + d[32] + d.slice(33) + d.slice(4, 9) + d.slice(10, 20) + d.slice(21, 31);
+        return interpretarCodigoBoleto(codigo, hoje) || { erro: "Tem número errado no 4º ou 5º bloco (o número sozinho ou os 14 do final). Confira." };
+      }
+      if (d.length === 48) {
+        if (d[0] !== '8' || !'6789'.includes(d[2])) return { erro: "Linha de 48 números inválida: conta de consumo ou tributo começa com 8." };
+        const usaModulo10 = d[2] === '6' || d[2] === '7';
+        let codigo = "";
+        for (let i = 0; i < 4; i++) {
+          const bloco = d.slice(i * 12, i * 12 + 11);
+          if (dvArrecadacao(bloco, usaModulo10) !== Number(d[i * 12 + 11])) return { erro: `Tem número errado no ${i + 1}º bloco. Confira esse trecho.` };
+          codigo += bloco;
+        }
+        return interpretarCodigoBoleto(codigo, hoje) || { erro: "O dígito verificador geral não confere. Confira a linha." };
+      }
+      if (d.length > 48) return { erro: `Tem ${d.length} números: sobrou algum. Boleto de banco tem 47; conta de consumo ou tributo, 48.` };
+      return null;
+    }
+
+    function formatarLinhaBoleto(linha) {
+      if (linha.length === 47) return `${linha.slice(0, 5)}.${linha.slice(5, 10)} ${linha.slice(10, 15)}.${linha.slice(15, 21)} ${linha.slice(21, 26)}.${linha.slice(26, 32)} ${linha[32]} ${linha.slice(33)}`;
+      if (linha.length === 48) return [0, 12, 24, 36].map(i => linha.slice(i, i + 11) + '-' + linha[i + 11]).join(' ');
+      return linha;
+    }
+
+    function crc16Pix(texto) {
+      let crc = 0xFFFF;
+      for (const byte of new TextEncoder().encode(texto)) {
+        crc ^= byte << 8;
+        for (let k = 0; k < 8; k++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+      }
+      return crc.toString(16).toUpperCase().padStart(4, '0');
+    }
+
+    // Pix copia e cola: confere o código de controle do fim e pega o valor, quando o Pix traz um
+    function conferirPix(texto) {
+      const t = String(texto || "").trim();
+      if (!t.startsWith('000201')) return null;
+      let valor = 0;
+      for (let i = 0; i + 4 <= t.length;) {
+        const tamanho = Number(t.slice(i + 2, i + 4));
+        if (!/^\d{2}$/.test(t.slice(i + 2, i + 4))) break;
+        if (t.slice(i, i + 2) === '54') valor = Number(t.slice(i + 4, i + 4 + tamanho)) || 0;
+        i += 4 + tamanho;
+      }
+      return { pix: t, valor: valor, valido: /6304[0-9A-F]{4}$/i.test(t) && crc16Pix(t.slice(0, -4)) === t.slice(-4).toUpperCase() };
+    }
+
+    function mostrarStatusCodigo(texto, tipo) {
+      const status = document.getElementById('conta-leitura-status');
+      status.classList.toggle('hidden', !texto);
+      status.innerText = texto || "";
+      status.style.color = tipo === 'erro' ? '#fb7185' : tipo === 'ok' ? '#34d399' : '';
+    }
+
+    // Põe no formulário o que foi lido ou digitado. O valor só é trocado se estiver vazio
+    // ou se veio de um código anterior: valor digitado à mão é mantido e só avisamos a diferença.
+    function aplicarCodigoNaConta(achado, origem) {
+      const campoLinha = document.getElementById('conta-linha');
+      const campoValor = document.getElementById('conta-valor');
+      if (achado.pix) campoLinha.value = achado.pix;
+      else campoLinha.value = formatarLinhaBoleto(achado.linha);
+
+      const partes = [];
+      let aviso = "";
+      if (achado.valor > 0) {
+        const atual = parseFloat(campoValor.value);
+        if (!campoValor.value || campoValor.dataset.doCodigo === '1' || Math.abs(atual - achado.valor) < 0.005) {
+          campoValor.value = achado.valor.toFixed(2);
+          campoValor.dataset.doCodigo = '1';
+          partes.push(formatarMoeda(achado.valor));
+        } else {
+          aviso = ` Atenção: o código diz ${formatarMoeda(achado.valor)}, diferente do valor preenchido.`;
+        }
+      }
+      if (achado.vencimento) {
+        document.getElementById('conta-vencimento').value = achado.vencimento;
+        partes.push('vence ' + dataBr(achado.vencimento));
+      }
+      const inicio = achado.pix
+        ? (achado.valido ? "Pix conferido" : "Pix lido, mas o código de controle não confere. Confira se veio completo")
+        : (origem === 'digitado' ? "Código conferido" : "Boleto lido");
+      const detalhe = partes.length ? ": " + partes.join(', ') + "." : (achado.pix ? "." : ". Este boleto não traz o valor; preencha à mão.");
+      mostrarStatusCodigo(inicio + detalhe + aviso + (origem === 'digitado' ? "" : " Confira antes de salvar."), achado.pix && !achado.valido ? 'erro' : 'ok');
+    }
+
+    // Confere enquanto a pessoa digita ou cola os números. Os 44 números do código de barras
+    // só valem colados: digitando a linha de 47, ao passar pelo 44º número o começo da linha
+    // pode, por acaso, parecer um código de barras válido.
+    function aoDigitarCodigo(campo, evento) {
+      const texto = campo.value.trim();
+      if (!texto) return mostrarStatusCodigo("");
+      if (texto.startsWith('000201')) return aplicarCodigoNaConta(conferirPix(texto), 'digitado');
+      if (/[^\d\s.\-]/.test(texto)) return mostrarStatusCodigo("");
+      const numeros = texto.replace(/\D/g, '').length;
+      const r = conferirCodigoDigitado(texto, new Date());
+      const colado = !evento || !evento.inputType || evento.inputType === 'insertFromPaste';
+      if (numeros === 44 && !colado) return mostrarStatusCodigo("44 números. Continue: boleto de banco tem 47; conta de consumo ou tributo, 48.");
+      if (r && !r.erro) return aplicarCodigoNaConta(r, 'digitado');
+      if (r && r.erro && numeros !== 44) return mostrarStatusCodigo(r.erro, 'erro');
+      if (numeros === 44) return mostrarStatusCodigo("44 números: se for o código de barras, tem algum número errado. Se for a linha do boleto, continue digitando.");
+      mostrarStatusCodigo(`${numeros} números. Boleto de banco tem 47; conta de luz, água, telefone ou imposto tem 48.`);
+    }
+
     function carregarLeitorCodigo() {
       if (window.ZXing) return Promise.resolve();
       if (memoria.carregandoLeitor) return memoria.carregandoLeitor;
@@ -2487,31 +2603,36 @@ renderizarSecaoComprasGerente();
         const script = document.createElement('script');
         script.src = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
         script.onload = resolve;
-        script.onerror = () => { memoria.carregandoLeitor = null; reject(new Error('leitor')); };
+        script.onerror = () => { memoria.carregandoLeitor = null; script.remove(); reject(new Error('leitor')); };
         document.head.appendChild(script);
       });
       return memoria.carregandoLeitor;
     }
 
-    function desenharParaLeitura(imagem, escala, giro) {
-      const l = Math.round(imagem.width * escala), a = Math.round(imagem.height * escala);
+    // Desenha a imagem reduzida e girada (graus) num canvas para o leitor
+    function desenharParaLeitura(imagem, escala, graus) {
+      const l = Math.round((imagem.videoWidth || imagem.width) * escala), a = Math.round((imagem.videoHeight || imagem.height) * escala);
+      const rad = (graus || 0) * Math.PI / 180, cos = Math.abs(Math.cos(rad)), sen = Math.abs(Math.sin(rad));
       const canvas = document.createElement('canvas');
-      canvas.width = giro ? a : l;
-      canvas.height = giro ? l : a;
-      const ctx = canvas.getContext('2d');
-      if (giro) { ctx.translate(a, 0); ctx.rotate(Math.PI / 2); }
-      ctx.drawImage(imagem, 0, 0, l, a);
+      canvas.width = Math.round(l * cos + a * sen);
+      canvas.height = Math.round(l * sen + a * cos);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate(rad);
+      ctx.drawImage(imagem, -l / 2, -a / 2, l, a);
       return canvas;
     }
 
     // Só aceita o que passa na validação: leitura errada vira "não consegui ler", nunca um número salvo
     function aceitarLeitura(texto) {
       const bruto = String(texto || "").trim();
-      if (bruto.startsWith('000201')) return { pix: bruto };
+      if (bruto.startsWith('000201')) return conferirPix(bruto);
       return interpretarCodigoBoleto(bruto.replace(/\D/g, ''), new Date());
     }
 
-    function lerCodigoDaImagem(imagem) {
+    function leitorZxing() {
       const Z = window.ZXing;
       const dicas = new Map();
       dicas.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.ITF, Z.BarcodeFormat.QR_CODE]);
@@ -2519,26 +2640,101 @@ renderizarSecaoComprasGerente();
       dicas.set(Z.DecodeHintType.TRY_HARDER, true);
       const leitor = new Z.MultiFormatReader();
       leitor.setHints(dicas);
-      const maior = Math.max(imagem.width, imagem.height);
-      const escalas = [Math.min(1, 2400 / maior), Math.min(1, 1400 / maior)];
-      for (const escala of escalas) {
-        for (const giro of [false, true]) {
-          try {
-            const fonte = new Z.HTMLCanvasElementLuminanceSource(desenharParaLeitura(imagem, escala, giro));
-            const achado = aceitarLeitura(leitor.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(fonte))).getText());
-            if (achado) return achado;
-          } catch (e) {}
-        }
+      return leitor;
+    }
+
+    function lerCanvasZxing(leitor, canvas) {
+      const Z = window.ZXing;
+      for (const Binarizador of [Z.HybridBinarizer, Z.GlobalHistogramBinarizer]) {
+        try {
+          const fonte = new Z.HTMLCanvasElementLuminanceSource(canvas);
+          const achado = aceitarLeitura(leitor.decode(new Z.BinaryBitmap(new Binarizador(fonte))).getText());
+          if (achado) return achado;
+        } catch (e) {}
       }
       return null;
+    }
+
+    // Foto um pouco borrada: as barras finas ficam cinza e o leitor se perde.
+    // Realça as bordas na horizontal e estica o contraste da faixa.
+    function realcarFaixa(canvas) {
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const dados = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const p = dados.data, l = canvas.width, n = l * canvas.height;
+      const cinza = new Float32Array(n);
+      for (let i = 0; i < n; i++) cinza[i] = 0.299 * p[i * 4] + 0.587 * p[i * 4 + 1] + 0.114 * p[i * 4 + 2];
+      const saida = new Float32Array(n);
+      let menor = 255, maior = 0;
+      for (let i = 0; i < n; i++) {
+        const x = i % l;
+        const esq = x > 1 ? cinza[i - 2] : cinza[i], dir = x < l - 2 ? cinza[i + 2] : cinza[i];
+        const v = cinza[i] + 0.9 * (2 * cinza[i] - esq - dir);
+        saida[i] = v;
+        if (v < menor) menor = v;
+        if (v > maior) maior = v;
+      }
+      const faixa = Math.max(1, maior - menor);
+      for (let i = 0; i < n; i++) {
+        const v = Math.max(0, Math.min(255, (saida[i] - menor) * 255 / faixa));
+        p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = v;
+      }
+      ctx.putImageData(dados, 0, 0);
+      return canvas;
+    }
+
+    function recortar(canvas, y, altura) {
+      const faixa = document.createElement('canvas');
+      faixa.width = canvas.width;
+      faixa.height = altura;
+      faixa.getContext('2d', { willReadFrequently: true }).drawImage(canvas, 0, y, canvas.width, altura, 0, 0, canvas.width, altura);
+      return faixa;
+    }
+
+    // O leitor erra na página inteira (texto e linhas atrapalham), mas acha o código numa faixa
+    // horizontal. Por isso a foto é varrida em faixas, em pé e deitada, e levemente girada
+    // para fotos tortas. Entre uma tentativa e outra a tela respira.
+    async function lerFaixasDaImagem(imagem, aoAvancar) {
+      const leitor = leitorZxing();
+      // [graus, largura]: primeiro o rápido; no fim, em resolução maior para código pequeno na foto
+      const giros = [[0, 2000], [90, 2000], [-4, 2000], [4, 2000], [86, 2000], [94, 2000], [-8, 2000], [8, 2000], [82, 2000], [98, 2000], [0, 3000], [90, 3000]];
+      for (let g = 0; g < giros.length; g++) {
+        if (aoAvancar) aoAvancar(g, giros.length);
+        const [graus, largura] = giros[g];
+        // O código fica na horizontal depois do giro: a escala vale para esse lado
+        const lado = Math.abs(graus) > 45 ? imagem.height : imagem.width;
+        const canvas = desenharParaLeitura(imagem, Math.min(1, largura / lado), graus);
+        const altura = Math.min(canvas.height, Math.max(80, Math.round(canvas.width * 0.09)));
+        // Do meio para as pontas: o código costuma estar no centro quando a foto é de perto
+        const inicios = [];
+        for (let y = 0; y + altura <= canvas.height; y += altura) inicios.push(y);
+        if (!inicios.length) inicios.push(0);
+        const meio = canvas.height / 2;
+        inicios.sort((a, b) => Math.abs(a + altura / 2 - meio) - Math.abs(b + altura / 2 - meio));
+        for (let i = 0; i < inicios.length; i++) {
+          const faixa = recortar(canvas, inicios[i], altura);
+          const achado = lerCanvasZxing(leitor, faixa) || lerCanvasZxing(leitor, realcarFaixa(faixa));
+          if (achado) return achado;
+          if (i % 3 === 2) await esperarUmPouco();
+        }
+        // Código grande (foto bem de perto): tenta a imagem inteira
+        const achado = lerCanvasZxing(leitor, canvas);
+        if (achado) return achado;
+        await esperarUmPouco();
+      }
+      return null;
+    }
+
+    function esperarUmPouco() {
+      return new Promise(resolve => setTimeout(resolve, 0));
     }
 
     async function lerComDetectorNativo(imagem) {
       if (!window.BarcodeDetector) return null;
       try {
         const detector = new BarcodeDetector({ formats: ['itf', 'qr_code'] });
-        for (const giro of [false, true]) {
-          const achados = await detector.detect(desenharParaLeitura(imagem, Math.min(1, 2400 / Math.max(imagem.width, imagem.height)), giro));
+        const maior = Math.max(imagem.width, imagem.height);
+        for (const escala of [Math.min(1, 2400 / maior), Math.min(1, 1200 / maior)]) {
+          const achados = await detector.detect(desenharParaLeitura(imagem, escala, 0));
           for (const a of achados) {
             const achado = aceitarLeitura(a.rawValue);
             if (achado) return achado;
@@ -2548,44 +2744,163 @@ renderizarSecaoComprasGerente();
       return null;
     }
 
-    function preencherComLeitura(achado) {
-      const status = document.getElementById('conta-leitura-status');
-      document.getElementById('conta-linha').value = achado.pix || achado.linha;
-      if (achado.pix) {
-        status.innerText = "Código Pix lido. Confira o valor e o vencimento.";
-        return;
-      }
-      const campoValor = document.getElementById('conta-valor');
-      if (achado.valor > 0 && !campoValor.value) campoValor.value = achado.valor.toFixed(2);
-      if (achado.vencimento) document.getElementById('conta-vencimento').value = achado.vencimento;
-      status.innerText = "Boleto lido. Confira o valor e o vencimento antes de salvar.";
+    function abrirImagem(arquivo) {
+      return new Promise((resolve, reject) => {
+        const endereco = URL.createObjectURL(arquivo);
+        const imagem = new Image();
+        imagem.onload = () => resolve(imagem);
+        imagem.onerror = () => { URL.revokeObjectURL(endereco); reject(new Error('imagem')); };
+        imagem.src = endereco;
+        imagem.endereco = endereco;
+      });
     }
 
     async function lerFotoBoleto(campo) {
       const arquivo = campo.files && campo.files[0];
-      campo.value = "";
       if (!arquivo) return;
-      const status = document.getElementById('conta-leitura-status');
-      status.classList.remove('hidden');
-      status.innerText = "Lendo a foto...";
-      let endereco = "";
+      mostrarStatusCodigo("Lendo a foto...");
+      let imagem = null;
       try {
-        endereco = URL.createObjectURL(arquivo);
-        const imagem = new Image();
-        await new Promise((resolve, reject) => { imagem.onload = resolve; imagem.onerror = reject; imagem.src = endereco; });
+        imagem = await abrirImagem(arquivo);
         let achado = await lerComDetectorNativo(imagem);
         if (!achado) {
-          await carregarLeitorCodigo();
-          achado = lerCodigoDaImagem(imagem);
+          try {
+            await carregarLeitorCodigo();
+          } catch (e) {
+            return mostrarStatusCodigo("Não consegui carregar o leitor (sem internet?). Tente de novo ou digite os números do boleto.", 'erro');
+          }
+          achado = await lerFaixasDaImagem(imagem, (i, total) => mostrarStatusCodigo(`Lendo a foto... ${Math.round(100 * i / total)}%`));
         }
-        if (achado) preencherComLeitura(achado);
-        else status.innerText = "Não consegui ler. Tire outra foto, mais de perto e sem tremer, ou digite o código.";
+        if (achado) aplicarCodigoNaConta(achado, 'foto');
+        else mostrarStatusCodigo("Não achei o código de barras nesta foto. Tire de perto, com o código de barras inteiro, reto e sem reflexo, ou digite os números.", 'erro');
       } catch (e) {
-        status.innerText = "Não consegui ler esta imagem. Tente outra foto ou digite o código.";
+        mostrarStatusCodigo("Não consegui abrir esta imagem. Tente outra foto ou digite os números.", 'erro');
       } finally {
-        if (endereco) URL.revokeObjectURL(endereco);
+        if (imagem) URL.revokeObjectURL(imagem.endereco);
+        // Limpa só depois de ler: escolher a mesma foto de novo volta a funcionar
+        campo.value = "";
       }
     }
+
+    // --- Câmera ao vivo: lê o código sem sair do app (no Android, abrir a câmera do sistema
+    // às vezes fecha o app por falta de memória e a foto se perde) ---
+    async function abrirLeitorCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        mostrarStatusCodigo("Este aparelho não deixa abrir a câmera aqui. Use \"Foto\" ou \"Galeria\".", 'erro');
+        return;
+      }
+      fecharLeitorCamera();
+      const tela = document.createElement('div');
+      tela.id = 'leitor-camera';
+      tela.style.cssText = 'position:fixed;inset:0;z-index:70;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center';
+      tela.innerHTML = `
+        <video playsinline muted autoplay style="width:100%;height:100%;object-fit:cover"></video>
+        <div style="position:absolute;left:4%;right:4%;top:50%;height:22%;transform:translateY(-50%);border:3px solid #ec4899;border-radius:14px;box-shadow:0 0 0 9999px rgba(0,0,0,.45);pointer-events:none"></div>
+        <p id="leitor-camera-aviso" style="position:absolute;top:max(16px, env(safe-area-inset-top));left:16px;right:16px;text-align:center;color:#fff;font-size:15px;font-weight:700;text-shadow:0 1px 3px #000">Abrindo a câmera...</p>
+        <div style="position:absolute;bottom:max(20px, env(safe-area-inset-bottom));left:16px;right:16px;display:flex;gap:10px">
+          <button type="button" id="leitor-camera-luz" style="display:none;flex:1;min-height:48px;border-radius:16px;background:#3f3f46;color:#fff;font-weight:700"><i class="fa-solid fa-lightbulb"></i> Lanterna</button>
+          <button type="button" onclick="fecharLeitorCamera()" style="flex:1;min-height:48px;border-radius:16px;background:#27272a;color:#fff;font-weight:700">Cancelar</button>
+        </div>`;
+      document.body.appendChild(tela);
+      const aviso = tela.querySelector('#leitor-camera-aviso');
+      const estado = { tela: tela, ativo: true };
+      memoria.leitorCamera = estado;
+      try {
+        estado.fluxo = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } }
+        });
+        if (!estado.ativo) return fecharLeitorCamera(estado);
+        const video = tela.querySelector('video');
+        video.srcObject = estado.fluxo;
+        await video.play();
+        const trilha = estado.fluxo.getVideoTracks()[0];
+        const recursos = trilha && trilha.getCapabilities ? trilha.getCapabilities() : {};
+        if (recursos.torch) {
+          const luz = tela.querySelector('#leitor-camera-luz');
+          luz.style.display = '';
+          luz.onclick = () => { estado.luz = !estado.luz; trilha.applyConstraints({ advanced: [{ torch: estado.luz }] }).catch(() => {}); };
+        }
+        aviso.innerText = "Encaixe o código de barras na faixa rosa. Pode deitar o celular.";
+        let detector = null;
+        if (window.BarcodeDetector) { try { detector = new BarcodeDetector({ formats: ['itf', 'qr_code'] }); } catch (e) {} }
+        if (!detector) {
+          try {
+            await carregarLeitorCodigo();
+          } catch (e) {
+            fecharLeitorCamera(estado);
+            return mostrarStatusCodigo("Não consegui carregar o leitor (sem internet?). Tente de novo ou digite os números do boleto.", 'erro');
+          }
+        }
+        const leitor = detector ? null : leitorZxing();
+        let tentativas = 0;
+        while (estado.ativo) {
+          const achado = await lerQuadroDaCamera(video, detector, leitor, tentativas++);
+          if (!estado.ativo) return;
+          if (achado) {
+            if (navigator.vibrate) navigator.vibrate(80);
+            fecharLeitorCamera(estado);
+            aplicarCodigoNaConta(achado, 'camera');
+            return;
+          }
+          if (tentativas === 60) aviso.innerText = "Ainda não li. Chegue mais perto, deixe o código reto e evite reflexo. Se não der, digite os números.";
+          await new Promise(resolve => setTimeout(resolve, 120));
+        }
+      } catch (e) {
+        if (!estado.ativo) return;
+        fecharLeitorCamera(estado);
+        const negado = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+        mostrarStatusCodigo(negado
+          ? "A câmera foi bloqueada. Libere a câmera para este site nas configurações do navegador, ou use \"Foto\"."
+          : "Não consegui usar a câmera aqui. Use \"Foto\", \"Galeria\" ou digite os números.", 'erro');
+      }
+    }
+
+    // Lê um quadro do vídeo: a faixa do meio (onde está o guia) e, de vez em quando, o quadro deitado
+    async function lerQuadroDaCamera(video, detector, leitor, tentativa) {
+      if (!video.videoWidth) return null;
+      const l = video.videoWidth, a = video.videoHeight;
+      const deitado = tentativa % 3 === 2;
+      // Sem o detector do sistema, um quadro em cada dois é ampliado: código longe da câmera fica legível
+      const ampliar = !detector && tentativa % 2 === 1 ? 1.5 : 1;
+      const quadro = document.createElement('canvas');
+      // Faixa central: 40% da altura em pé; deitado, 40% da largura (girada)
+      if (!deitado) {
+        quadro.width = Math.round(l * ampliar); quadro.height = Math.round(a * 0.4 * ampliar);
+        const ctx = quadro.getContext('2d', { willReadFrequently: true });
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(video, 0, Math.round(a * 0.3), l, Math.round(a * 0.4), 0, 0, quadro.width, quadro.height);
+      } else {
+        quadro.width = a; quadro.height = Math.round(l * 0.4);
+        const ctx = quadro.getContext('2d', { willReadFrequently: true });
+        ctx.translate(a, 0);
+        ctx.rotate(Math.PI / 2);
+        ctx.drawImage(video, Math.round(l * 0.3), 0, quadro.height, a, 0, 0, quadro.height, a);
+      }
+      if (detector) {
+        try {
+          const achados = await detector.detect(tentativa % 5 === 4 ? video : quadro);
+          for (const r of achados) {
+            const achado = aceitarLeitura(r.rawValue);
+            if (achado) return achado;
+          }
+        } catch (e) {}
+        return null;
+      }
+      return lerCanvasZxing(leitor, quadro) || lerCanvasZxing(leitor, realcarFaixa(quadro));
+    }
+
+    function fecharLeitorCamera(estado) {
+      const atual = estado || memoria.leitorCamera;
+      if (!atual) return;
+      atual.ativo = false;
+      if (atual.fluxo) atual.fluxo.getTracks().forEach(t => t.stop());
+      if (atual.tela) atual.tela.remove();
+      if (memoria.leitorCamera === atual) memoria.leitorCamera = null;
+    }
+
+    // Se o app vai para segundo plano, desliga a câmera
+    document.addEventListener('visibilitychange', () => { if (document.hidden) fecharLeitorCamera(); });
 
     function aplicarRespostaContas(res) {
       if (res && res.success) {
@@ -2613,7 +2928,8 @@ renderizarSecaoComprasGerente();
       document.getElementById('conta-categoria').value = "";
       document.getElementById('conta-recorrente').checked = false;
       document.getElementById('conta-linha').value = "";
-      document.getElementById('conta-leitura-status').classList.add('hidden');
+      document.getElementById('conta-valor').dataset.doCodigo = "";
+      mostrarStatusCodigo("");
       preencherLojasConta();
       document.getElementById('modal-conta').classList.remove('hidden');
     }
@@ -2630,13 +2946,15 @@ renderizarSecaoComprasGerente();
       if (x.categoria && ![...selCategoria.options].some(o => o.value === x.categoria)) selCategoria.add(new Option(x.categoria, x.categoria));
       selCategoria.value = x.categoria;
       document.getElementById('conta-linha').value = x.linhaPagamento || "";
-      document.getElementById('conta-leitura-status').classList.add('hidden');
+      document.getElementById('conta-valor').dataset.doCodigo = "";
+      mostrarStatusCodigo("");
       document.getElementById('conta-recorrente').checked = x.recorrente;
       preencherLojasConta(x.loja);
       document.getElementById('modal-conta').classList.remove('hidden');
     }
 
     function fecharModalConta() {
+      fecharLeitorCamera();
       document.getElementById('modal-conta').classList.add('hidden');
     }
 
@@ -2647,6 +2965,12 @@ renderizarSecaoComprasGerente();
       if (!descricao) return alert("Preencha a descrição.");
       if (!(valor > 0)) return alert("Informe um valor maior que zero.");
       if (!vencimento) return alert("Informe o vencimento.");
+      let linhaPagamento = document.getElementById('conta-linha').value.trim();
+      if (linhaPagamento && /^[\d\s.\-]+$/.test(linhaPagamento)) {
+        const conferido = conferirCodigoDigitado(linhaPagamento, new Date());
+        if (conferido && !conferido.erro) linhaPagamento = conferido.linha;
+        else if (!confirm("Os números do boleto não conferem (pode ter número errado ou faltando). Salvar assim mesmo?")) return;
+      }
 
       const botao = document.getElementById('btn-salvar-conta');
       if (botao.disabled) return;
@@ -2664,7 +2988,7 @@ renderizarSecaoComprasGerente();
         vencimento: vencimento,
         loja: document.getElementById('conta-loja').value,
         categoria: document.getElementById('conta-categoria').value,
-        linhaPagamento: document.getElementById('conta-linha').value.trim(),
+        linhaPagamento: linhaPagamento,
         recorrente: document.getElementById('conta-recorrente').checked
       });
     }
@@ -3559,7 +3883,7 @@ renderizarSecaoComprasGerente();
       <div class="space-y-3.5 text-sm">
         <div><label for="conta-descricao" class="text-zinc-400 text-xs">Descrição</label><input type="text" id="conta-descricao" placeholder="Ex: Aluguel, Conta de luz" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div>
         <div class="grid grid-cols-2 gap-3">
-          <div><label for="conta-valor" class="text-zinc-400 text-xs">Valor (R$)</label><input type="number" inputmode="decimal" step="0.01" min="0" id="conta-valor" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div>
+          <div><label for="conta-valor" class="text-zinc-400 text-xs">Valor (R$)</label><input type="number" inputmode="decimal" step="0.01" min="0" id="conta-valor" oninput="this.dataset.doCodigo = ''" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div>
           <div><label for="conta-vencimento" class="text-zinc-400 text-xs">Vencimento</label><input type="date" id="conta-vencimento" class="w-full mt-1 py-3 px-2 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div>
         </div>
         <div class="grid grid-cols-2 gap-3">
@@ -3567,10 +3891,11 @@ renderizarSecaoComprasGerente();
           <div><label for="conta-categoria" class="text-zinc-400 text-xs">Categoria</label><select id="conta-categoria" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"><option value="">Selecione...</option><option value="Aluguel">Aluguel</option><option value="Fornecedor">Fornecedor</option><option value="Energia">Energia</option><option value="Água">Água</option><option value="Internet">Internet</option><option value="Impostos">Impostos</option><option value="Outros">Outros</option></select>
           </div>
         </div>
-        <div><label for="conta-linha" class="text-zinc-400 text-xs">Linha de pagamento (boleto ou Pix copia e cola)</label><input type="text" id="conta-linha" autocomplete="off" placeholder="Cole aqui o código" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white">
-          <div class="mt-2 grid grid-cols-2 gap-2">
-            <label class="flex items-center justify-center gap-2 py-3 bg-zinc-800 text-zinc-200 font-bold rounded-2xl text-sm cursor-pointer"><i class="fa-solid fa-camera"></i> Tirar foto<input type="file" accept="image/*" capture="environment" onchange="lerFotoBoleto(this)" class="hidden"></label>
-            <label class="flex items-center justify-center gap-2 py-3 bg-zinc-800 text-zinc-200 font-bold rounded-2xl text-sm cursor-pointer"><i class="fa-regular fa-image"></i> Da galeria<input type="file" accept="image/*" onchange="lerFotoBoleto(this)" class="hidden"></label>
+        <div><label for="conta-linha" class="text-zinc-400 text-xs">Linha de pagamento (boleto ou Pix copia e cola)</label><input type="text" id="conta-linha" inputmode="numeric" autocomplete="off" oninput="aoDigitarCodigo(this, event)" placeholder="Digite ou cole os números" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white">
+          <div class="mt-2 grid grid-cols-3 gap-2">
+            <button type="button" onclick="abrirLeitorCamera()" class="flex items-center justify-center gap-1.5 py-3 bg-pink-600 text-white font-bold rounded-2xl text-sm"><i class="fa-solid fa-barcode"></i> Câmera</button>
+            <label class="flex items-center justify-center gap-1.5 py-3 bg-zinc-800 text-zinc-200 font-bold rounded-2xl text-sm cursor-pointer"><i class="fa-solid fa-camera"></i> Foto<input type="file" accept="image/*" capture="environment" onchange="lerFotoBoleto(this)" class="hidden"></label>
+            <label class="flex items-center justify-center gap-1.5 py-3 bg-zinc-800 text-zinc-200 font-bold rounded-2xl text-sm cursor-pointer"><i class="fa-regular fa-image"></i> Galeria<input type="file" accept="image/*" onchange="lerFotoBoleto(this)" class="hidden"></label>
           </div>
           <p id="conta-leitura-status" class="hidden text-xs text-zinc-400 mt-1.5"></p>
         </div>
