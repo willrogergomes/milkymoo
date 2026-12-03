@@ -1,5 +1,5 @@
 // Service worker do Milky Moo. Mude VERSAO para forçar todos os aparelhos a baixar tudo de novo.
-var VERSAO = "mm-v7";
+var VERSAO = "mm-v8";
 var CASCA = ["/gestao/", "/ponto/", "/compras/", "/estilos.css", "/config.js", "/api.js",
   "/manifest-gestao.webmanifest", "/manifest-ponto.webmanifest", "/manifest-compras.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 var CDNS = ["cdnjs.cloudflare.com", "cdn.jsdelivr.net"];
