@@ -1,5 +1,7 @@
 {
   "name": "milky-moo",
   "compatibility_date": "2025-01-01",
-  "assets": { "directory": "." }
+  "assets": { "directory": "." },
+  // Exigido pelo "npx wrangler preview" que o Cloudflare roda nos ramos de PR (pode ficar vazio)
+  "previews": {}
 }
