@@ -235,6 +235,32 @@
       campo.value = t;
     }
 
+    // Máscara e conferência do CNPJ no cadastro da loja
+    function mascararCnpj(campo) {
+      const d = String(campo.value || "").replace(/\D/g, '').slice(0, 14);
+      let t = d.slice(0, 2);
+      if (d.length > 2) t += '.' + d.slice(2, 5);
+      if (d.length > 5) t += '.' + d.slice(5, 8);
+      if (d.length > 8) t += '/' + d.slice(8, 12);
+      if (d.length > 12) t += '-' + d.slice(12);
+      campo.value = t;
+    }
+    function formatarCnpj(valor) {
+      const d = String(valor || "").replace(/\D/g, '');
+      return d.length === 14 ? d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : d;
+    }
+    function cnpjValido(valor) {
+      const d = String(valor || "").replace(/\D/g, '');
+      if (!/^\d{14}$/.test(d) || /^(\d)\1{13}$/.test(d)) return false;
+      const dv = (n) => {
+        let soma = 0, peso = n - 7;
+        for (let i = 0; i < n; i++) { soma += Number(d[i]) * peso--; if (peso < 2) peso = 9; }
+        const r = soma % 11;
+        return r < 2 ? 0 : 11 - r;
+      };
+      return dv(12) === Number(d[12]) && dv(13) === Number(d[13]);
+    }
+
     // Última resposta do servidor guardada no aparelho, para a tela abrir na hora
     function chaveDadosLocais() {
       return memoria.publico ? 'milky_moo_dados_publico' : 'milky_moo_dados';
@@ -724,22 +750,24 @@ renderizarSecaoComprasGerente();
       if (memoria.lojas.length === 0) { c.innerHTML = '<p class="text-sm text-zinc-500 text-center py-3">Nenhuma loja cadastrada</p>'; return; }
       c.innerHTML = ordenarPorNome(memoria.lojas).map(l => `
         <div class="bg-zinc-900 p-4 rounded-2xl border border-zinc-800 flex justify-between items-center shadow-md">
-          <div><h4 class="text-base font-bold text-white">${escaparHtml(l.nome)}</h4><p class="text-xs text-zinc-400">${escaparHtml(l.telefone || 'Sem tel')} | ${escaparHtml(l.endereco || 'Sem endereço')}</p></div>
+          <div><h4 class="text-base font-bold text-white">${escaparHtml(l.nome)}</h4>${l.cnpj ? `<p class="text-xs text-zinc-400">CNPJ ${escaparHtml(formatarCnpj(l.cnpj))}</p>` : ''}<p class="text-xs text-zinc-400">${escaparHtml(l.telefone || 'Sem tel')} | ${escaparHtml(l.endereco || 'Sem endereço')}</p></div>
           <div class="flex gap-2"><button onclick="editarLoja('${escaparHtml(l.id)}')" class="p-3 bg-zinc-800 rounded-xl text-zinc-200 text-sm"><i class="fa-solid fa-pen"></i></button><button onclick="excluirLoja('${escaparHtml(l.id)}')" class="p-3 bg-rose-950/60 text-rose-400 rounded-xl text-sm"><i class="fa-solid fa-trash"></i></button></div>
         </div>
       `).join('');
     }
-    function abrirModalLoja() { document.getElementById('loja-id').value=""; document.getElementById('loja-nome').value=""; document.getElementById('loja-tel').value=""; document.getElementById('loja-end').value=""; document.getElementById('modal-loja').classList.remove('hidden'); }
+    function abrirModalLoja() { document.getElementById('loja-id').value=""; document.getElementById('loja-nome').value=""; document.getElementById('loja-cnpj').value=""; document.getElementById('loja-tel').value=""; document.getElementById('loja-end').value=""; document.getElementById('modal-loja').classList.remove('hidden'); }
     function fecharModalLoja() { document.getElementById('modal-loja').classList.add('hidden'); }
     function editarLoja(id) {
       const l = memoria.lojas.find(x => x.id === id);
       if (!l) return;
-      document.getElementById('loja-id').value = l.id; document.getElementById('loja-nome').value = l.nome; document.getElementById('loja-tel').value = l.telefone || ''; document.getElementById('loja-end').value = l.endereco || '';
+      document.getElementById('loja-id').value = l.id; document.getElementById('loja-nome').value = l.nome; document.getElementById('loja-cnpj').value = formatarCnpj(l.cnpj); document.getElementById('loja-tel').value = l.telefone || ''; document.getElementById('loja-end').value = l.endereco || '';
       document.getElementById('modal-loja').classList.remove('hidden');
     }
     function salvarLoja() {
       const nome = document.getElementById('loja-nome').value.trim(); if (!nome) return alert("Preencha o nome!");
-      servidor(res => { if(res && res.success){ memoria.lojas = res.lojas || []; fecharModalLoja(); renderizarListaLojas(); } }).salvarLojaDrive(tokenSessao(), { id: document.getElementById('loja-id').value || ('LOJA'+Date.now()), nome: nome, telefone: document.getElementById('loja-tel').value, endereco: document.getElementById('loja-end').value });
+      const cnpj = document.getElementById('loja-cnpj').value.replace(/\D/g, '');
+      if (cnpj && !cnpjValido(cnpj)) return alert("CNPJ inválido. Confira os 14 números.");
+      servidor(res => { if(res && res.success){ memoria.lojas = res.lojas || []; fecharModalLoja(); renderizarListaLojas(); } else if(res && res.error) alert(res.error); }).salvarLojaDrive(tokenSessao(), { id: document.getElementById('loja-id').value || ('LOJA'+Date.now()), nome: nome, cnpj: cnpj, telefone: document.getElementById('loja-tel').value, endereco: document.getElementById('loja-end').value });
     }
     function excluirLoja(id) {
       if (!confirm("Deseja excluir?")) return;
@@ -4086,7 +4114,7 @@ renderizarSecaoComprasGerente();
   <!-- MODAIS -->
   <div id="modal-gerente" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"><div class="glass-card w-full max-w-sm rounded-3xl p-6 border border-zinc-800 space-y-4 shadow-2xl"><div class="flex justify-between border-b border-zinc-800 pb-3"><h3 class="font-bold text-white text-base">Admin</h3><button onclick="fecharModalGerente()" class="text-zinc-400 text-lg"><i class="fa-solid fa-xmark"></i></button></div><input type="hidden" id="ger-id"><div class="space-y-3.5 text-sm"><div><label class="text-zinc-400 text-xs">Nome Completo</label><input type="text" id="ger-nome" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div><div><label class="text-zinc-400 text-xs">Usuário de Login</label><input type="text" id="ger-usuario" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div><div class="grid grid-cols-2 gap-3"><div><label class="text-zinc-400 text-xs">PIN</label><input type="text" id="ger-pin" autocomplete="off" maxlength="32" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div><div><label class="text-zinc-400 text-xs">Status</label><select id="ger-status" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"><option value="Ativo">Ativo</option><option value="Inativo">Inativo</option></select></div></div><div><label class="text-zinc-400 text-xs">Nível</label><select id="ger-nivel" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"><option value="Admin">Admin</option><option value="Geral">Admin geral</option></select></div></div><div class="pt-2 flex gap-3"><button onclick="fecharModalGerente()" class="flex-1 py-3.5 bg-zinc-800 text-zinc-300 font-bold rounded-2xl text-sm">Cancelar</button><button onclick="salvarGerente()" class="flex-1 py-3.5 bg-pink-600 text-white font-bold rounded-2xl text-sm shadow">Salvar</button></div></div></div>
   
-  <div id="modal-loja" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"><div class="glass-card w-full max-w-sm rounded-3xl p-6 border border-zinc-800 space-y-4 shadow-2xl"><div class="flex justify-between border-b border-zinc-800 pb-3"><h3 class="font-bold text-white text-base">Loja</h3><button onclick="fecharModalLoja()" class="text-zinc-400 text-lg"><i class="fa-solid fa-xmark"></i></button></div><input type="hidden" id="loja-id"><div class="space-y-3.5 text-sm"><div><label class="text-zinc-400 text-xs">Nome da Loja</label><input type="text" id="loja-nome" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div><div class="grid grid-cols-2 gap-3"><div><label class="text-zinc-400 text-xs">Telefone</label><input type="text" id="loja-tel" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div><div><label class="text-zinc-400 text-xs">Endereço</label><input type="text" id="loja-end" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div></div></div><div class="pt-2 flex gap-3"><button onclick="fecharModalLoja()" class="flex-1 py-3.5 bg-zinc-800 text-zinc-300 font-bold rounded-2xl text-sm">Cancelar</button><button onclick="salvarLoja()" class="flex-1 py-3.5 bg-emerald-600 text-white font-bold rounded-2xl text-sm shadow">Salvar</button></div></div></div>
+  <div id="modal-loja" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"><div class="glass-card w-full max-w-sm rounded-3xl p-6 border border-zinc-800 space-y-4 shadow-2xl"><div class="flex justify-between border-b border-zinc-800 pb-3"><h3 class="font-bold text-white text-base">Loja</h3><button onclick="fecharModalLoja()" class="text-zinc-400 text-lg"><i class="fa-solid fa-xmark"></i></button></div><input type="hidden" id="loja-id"><div class="space-y-3.5 text-sm"><div><label class="text-zinc-400 text-xs">Nome da Loja</label><input type="text" id="loja-nome" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div><div class="grid grid-cols-2 gap-3"><div><label class="text-zinc-400 text-xs">CNPJ</label><input type="text" inputmode="numeric" maxlength="18" placeholder="00.000.000/0000-00" id="loja-cnpj" oninput="mascararCnpj(this)" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div><div><label class="text-zinc-400 text-xs">Telefone</label><input type="text" id="loja-tel" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div></div><div><label class="text-zinc-400 text-xs">Endereço</label><input type="text" id="loja-end" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div></div><div class="pt-2 flex gap-3"><button onclick="fecharModalLoja()" class="flex-1 py-3.5 bg-zinc-800 text-zinc-300 font-bold rounded-2xl text-sm">Cancelar</button><button onclick="salvarLoja()" class="flex-1 py-3.5 bg-emerald-600 text-white font-bold rounded-2xl text-sm shadow">Salvar</button></div></div></div>
   
   <div id="modal-funcionario" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"><div class="glass-card w-full max-w-sm rounded-3xl p-6 border border-zinc-800 space-y-4 shadow-2xl"><div class="flex justify-between border-b border-zinc-800 pb-3"><h3 class="font-bold text-white text-base">Colaborador</h3><button onclick="fecharModalFuncionario()" class="text-zinc-400 text-lg"><i class="fa-solid fa-xmark"></i></button></div><input type="hidden" id="func-id"><div class="space-y-3.5 text-sm"><div><label class="text-zinc-400 text-xs">Nome</label><input type="text" id="func-nome" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div><div class="grid grid-cols-2 gap-3"><div><label class="text-zinc-400 text-xs">CPF</label><input type="text" inputmode="numeric" maxlength="14" id="func-cpf" oninput="mascararCpf(this)" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div><div><label class="text-zinc-400 text-xs">WhatsApp</label><input type="tel" id="func-telefone" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div></div><div><label class="text-zinc-400 text-xs">Chave PIX</label><input type="text" id="func-pix" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div><div class="grid grid-cols-2 gap-3"><div><label class="text-zinc-400 text-xs">Loja</label><select id="func-loja" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></select></div><div><label class="text-zinc-400 text-xs">Diária (R$)</label><input type="number" id="func-diaria" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div></div><div class="grid grid-cols-2 gap-3"><div><label class="text-zinc-400 text-xs">Vínculo</label><select id="func-vinculo" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"><option value="Taxa">Taxa (diarista)</option><option value="Fixo">Funcionário fixo</option></select></div><div><label class="text-zinc-400 text-xs">Status</label><select id="func-status" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"><option value="Ativo">Ativo</option><option value="Inativo">Inativo</option></select></div></div></div><div class="pt-2 flex gap-3"><button onclick="fecharModalFuncionario()" class="flex-1 py-3.5 bg-zinc-800 text-zinc-300 font-bold rounded-2xl text-sm">Cancelar</button><button onclick="salvarFuncionario()" class="flex-1 py-3.5 bg-pink-600 text-white font-bold rounded-2xl text-sm shadow">Salvar</button></div></div></div>
 

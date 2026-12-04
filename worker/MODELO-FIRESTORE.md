@@ -9,7 +9,7 @@ O plano gratuito do Firestore conta **leituras por documento** (cerca de 50 mil 
 | `meta/versao` | contador `n` que sobe a cada gravação (o painel pergunta "mudou algo?") | novo |
 | `config/painel` | WebUrl, LogoUrl, FundoUrl, chave do link de contagem | Config + propriedades |
 | `funcionarios/todos` | `itens`: id, nome, cpfHash, telefone, loja, diaria, pix, status, vinculo | Funcionarios |
-| `lojas/todas` | `itens`: id, nome, telefone, endereco | Lojas |
+| `lojas/todas` | `itens`: id, nome, cnpj (só números, pode ser vazio), telefone, endereco | Lojas |
 | `gerentes/todos` | `itens`: id, nome, usuario, pinHash, status, nivel | Gerentes |
 | `produtos/todos` | `itens` (inclui minimos por loja) | Produtos |
 | `campanhas/todas` | `itens`: id, nome, inicio, fim | Campanhas |

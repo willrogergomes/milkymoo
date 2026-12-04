@@ -654,14 +654,28 @@ async function excluirFuncionarioDrive(ctx, token, id) {
 }
 
 // ---------- lojas ----------
+// CNPJ: 14 números com os dois dígitos verificadores certos (vazio é aceito)
+function cnpjValido(d) {
+  if (!/^\d{14}$/.test(d) || /^(\d)\1{13}$/.test(d)) return false;
+  const dv = (n) => {
+    let soma = 0, peso = n - 7;
+    for (let i = 0; i < n; i++) { soma += Number(d[i]) * peso--; if (peso < 2) peso = 9; }
+    const r = soma % 11;
+    return r < 2 ? 0 : 11 - r;
+  };
+  return dv(12) === Number(d[12]) && dv(13) === Number(d[13]);
+}
+
 async function salvarLojaDrive(ctx, token, data) {
   const sessao = await exigirSessao(ctx, token);
   data = data || {};
+  const cnpj = txt(data.cnpj).replace(/\D/g, "");
+  if (cnpj && !cnpjValido(cnpj)) throw falha("CNPJ inválido. Confira os 14 números.");
   let existia = false, lista = [];
   const r = await ctx.banco.atualizarVarios(["lojas/todas"], (d) => {
     const itens = itensDe({ dados: d["lojas/todas"] });
     existia = itens.some((l) => l.id === txt(data.id));
-    lista = trocar(itens, { id: txt(data.id), nome: txt(data.nome), telefone: txt(data.telefone), endereco: txt(data.endereco) });
+    lista = trocar(itens, { id: txt(data.id), nome: txt(data.nome), cnpj, telefone: txt(data.telefone), endereco: txt(data.endereco) });
     return { "lojas/todas": { itens: lista } };
   });
   await registrarLog(ctx, sessao.nome, existia ? "Editou a loja" : "Cadastrou a loja", txt(data.nome));
