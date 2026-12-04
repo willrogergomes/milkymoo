@@ -51,6 +51,10 @@ assert.equal((await banco.ler("escala/2026-12")).dados.itens.length, 0);
 // ---- lojas ----
 r = await chamar("salvarLojaDrive", will, { id: "L2", nome: "Araucaria", telefone: "1", endereco: "R" });
 assert.deepEqual(r.lojas.map((l) => l.nome), ["Araucaria", "Colombo"]);
+assert.match((await chamar("salvarLojaDrive", will, { id: "L2", nome: "Araucaria", cnpj: "11.222.333/0001-80" })).error, /CNPJ inválido/);
+assert.match((await chamar("salvarLojaDrive", will, { id: "L2", nome: "Araucaria", cnpj: "11111111111111" })).error, /CNPJ inválido/);
+r = await chamar("salvarLojaDrive", will, { id: "L2", nome: "Araucaria", cnpj: "11.222.333/0001-81", telefone: "1", endereco: "R" });
+assert.equal(r.lojas.find((l) => l.id === "L2").cnpj, "11222333000181");
 r = await chamar("excluirLojaDrive", will, "L1"); assert.deepEqual(r.lojas.map((l) => l.id), ["L2"]);
 
 // ---- admins ----
