@@ -2572,7 +2572,7 @@ renderizarSecaoComprasGerente();
       }
       const inicio = achado.pix
         ? (achado.valido ? "Pix conferido" : "Pix lido, mas o código de controle não confere. Confira se veio completo")
-        : (origem === 'digitado' ? "Código conferido" : "Boleto lido");
+        : (origem === 'digitado' ? "Código conferido" : origem === 'numeros' ? "Números do boleto lidos e conferidos" : "Boleto lido");
       const detalhe = partes.length ? ": " + partes.join(', ') + "." : (achado.pix ? "." : ". Este boleto não traz o valor; preencha à mão.");
       mostrarStatusCodigo(inicio + detalhe + aviso + (origem === 'digitado' ? "" : " Confira antes de salvar."), achado.pix && !achado.valido ? 'erro' : 'ok');
     }
@@ -2692,10 +2692,12 @@ renderizarSecaoComprasGerente();
     // O leitor erra na página inteira (texto e linhas atrapalham), mas acha o código numa faixa
     // horizontal. Por isso a foto é varrida em faixas, em pé e deitada, e levemente girada
     // para fotos tortas. Entre uma tentativa e outra a tela respira.
-    async function lerFaixasDaImagem(imagem, aoAvancar) {
+    // [graus, largura]: primeiro o rápido; depois girado e, no fim, em resolução maior para código pequeno
+    const GIROS_RAPIDOS = [[0, 2000], [90, 2000], [-4, 2000], [4, 2000]];
+    const GIROS_DEMORADOS = [[86, 2000], [94, 2000], [-8, 2000], [8, 2000], [82, 2000], [98, 2000], [0, 3000], [90, 3000]];
+
+    async function lerFaixasDaImagem(imagem, aoAvancar, giros) {
       const leitor = leitorZxing();
-      // [graus, largura]: primeiro o rápido; no fim, em resolução maior para código pequeno na foto
-      const giros = [[0, 2000], [90, 2000], [-4, 2000], [4, 2000], [86, 2000], [94, 2000], [-8, 2000], [8, 2000], [82, 2000], [98, 2000], [0, 3000], [90, 3000]];
       for (let g = 0; g < giros.length; g++) {
         if (aoAvancar) aoAvancar(g, giros.length);
         const [graus, largura] = giros[g];
@@ -2754,6 +2756,108 @@ renderizarSecaoComprasGerente();
       });
     }
 
+    // --- Leitura dos NÚMEROS impressos (OCR), quando o código de barras não dá ---
+    // Usa o Tesseract (roda no aparelho). Na primeira vez baixa uns 6 MB; depois fica guardado.
+    const OCR_CDN = 'https://cdn.jsdelivr.net/npm/';
+
+    function carregarOcr() {
+      if (window.Tesseract) return Promise.resolve();
+      if (memoria.carregandoOcr) return memoria.carregandoOcr;
+      memoria.carregandoOcr = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = OCR_CDN + 'tesseract.js@5.1.1/dist/tesseract.min.js';
+        script.onload = resolve;
+        script.onerror = () => { memoria.carregandoOcr = null; script.remove(); reject(new Error('ocr')); };
+        document.head.appendChild(script);
+      });
+      return memoria.carregandoOcr;
+    }
+
+    async function trabalhadorOcr() {
+      if (memoria.trabalhadorOcr) return memoria.trabalhadorOcr;
+      await carregarOcr();
+      const trabalhador = await Tesseract.createWorker('eng', 1, {
+        workerPath: OCR_CDN + 'tesseract.js@5.1.1/dist/worker.min.js',
+        corePath: OCR_CDN + 'tesseract.js-core@5.1.1',
+        langPath: OCR_CDN + '@tesseract.js-data/eng@1.0.0/4.0.0_best_int'
+      });
+      await trabalhador.setParameters({ tessedit_char_whitelist: '0123456789.- ' });
+      memoria.trabalhadorOcr = trabalhador;
+      return trabalhador;
+    }
+
+    // Procura, nas linhas lidas, 47 ou 48 números seguidos que passem na conferência.
+    // Se uma linha tem quase o tamanho certo e só um número saiu errado (trocado ou repetido),
+    // tenta consertar esse número: só aceita se existir exatamente um conserto que faz tudo conferir.
+    function procurarLinhaNosNumeros(linhasTexto, hoje) {
+      const grupos = [];
+      const soNumeros = linhasTexto.map(l => l.replace(/\D/g, ''));
+      soNumeros.forEach((n, i) => {
+        grupos.push(n);
+        if (i + 1 < soNumeros.length) grupos.push(n + soNumeros[i + 1]);
+      });
+      for (const g of grupos) {
+        for (const tamanho of [47, 48]) {
+          for (let i = 0; i + tamanho <= g.length; i++) {
+            const r = conferirCodigoDigitado(g.substr(i, tamanho), hoje);
+            if (r && !r.erro) return r;
+          }
+        }
+      }
+      for (const g of soNumeros) {
+        if (g.length < 47 || g.length > 49) continue;
+        const achados = new Map();
+        const tentar = texto => {
+          const r = conferirCodigoDigitado(texto, hoje);
+          if (r && !r.erro) achados.set(r.linha, r);
+        };
+        for (let i = 0; i < g.length && achados.size < 2; i++) {
+          if (g.length > 47) tentar(g.slice(0, i) + g.slice(i + 1));
+          if (g.length < 49) for (let d = 0; d <= 9; d++) if (String(d) !== g[i]) tentar(g.slice(0, i) + d + g.slice(i + 1));
+        }
+        if (achados.size === 1) return achados.values().next().value;
+      }
+      return null;
+    }
+
+    // O leitor às vezes parte a linha do boleto em pedaços (em blocos diferentes do texto).
+    // Remonta as linhas pela posição de cada palavra: mesma altura, da esquerda para a direita.
+    function remontarLinhas(palavras) {
+      const itens = palavras.filter(p => /\d/.test(p.text) && p.bbox).map(p => ({
+        texto: p.text, x: p.bbox.x0, meio: (p.bbox.y0 + p.bbox.y1) / 2, altura: p.bbox.y1 - p.bbox.y0
+      }));
+      if (!itens.length) return [];
+      const alturas = itens.map(i => i.altura).sort((a, b) => a - b);
+      const tolerancia = Math.max(4, alturas[Math.floor(alturas.length / 2)] * 0.6);
+      itens.sort((a, b) => a.meio - b.meio);
+      const linhas = [];
+      for (const item of itens) {
+        const ultima = linhas[linhas.length - 1];
+        if (ultima && Math.abs(item.meio - ultima.meio) <= tolerancia) {
+          ultima.itens.push(item);
+          ultima.meio = ultima.itens.reduce((s, i) => s + i.meio, 0) / ultima.itens.length;
+        } else linhas.push({ meio: item.meio, itens: [item] });
+      }
+      return linhas.map(l => l.itens.sort((a, b) => a.x - b.x).map(i => i.texto).join(' '));
+    }
+
+    async function lerNumerosDaImagem(imagem, aoAvancar) {
+      const trabalhador = await trabalhadorOcr();
+      const hoje = new Date();
+      const giros = [0, 90, -90, 180];
+      for (let g = 0; g < giros.length; g++) {
+        if (aoAvancar) aoAvancar(g, giros.length);
+        const lado = Math.abs(giros[g]) === 90 ? imagem.height : imagem.width;
+        // Números pequenos leem mal: amplia até uns 2400 px no sentido do texto
+        const escala = Math.min(2, Math.max(1, 2400 / lado)) * Math.min(1, 3200 / Math.max(imagem.width, imagem.height));
+        const canvas = desenharParaLeitura(imagem, escala, giros[g]);
+        const { data } = await trabalhador.recognize(canvas);
+        const achado = procurarLinhaNosNumeros(String(data.text || "").split('\n').concat(remontarLinhas(data.words || [])), hoje);
+        if (achado) return achado;
+      }
+      return null;
+    }
+
     async function lerFotoBoleto(campo) {
       const arquivo = campo.files && campo.files[0];
       if (!arquivo) return;
@@ -2761,24 +2865,43 @@ renderizarSecaoComprasGerente();
       let imagem = null;
       try {
         imagem = await abrirImagem(arquivo);
-        let achado = await lerComDetectorNativo(imagem);
-        if (!achado) {
-          try {
-            await carregarLeitorCodigo();
-          } catch (e) {
-            return mostrarStatusCodigo("Não consegui carregar o leitor (sem internet?). Tente de novo ou digite os números do boleto.", 'erro');
-          }
-          achado = await lerFaixasDaImagem(imagem, (i, total) => mostrarStatusCodigo(`Lendo a foto... ${Math.round(100 * i / total)}%`));
-        }
-        if (achado) aplicarCodigoNaConta(achado, 'foto');
-        else mostrarStatusCodigo("Não achei o código de barras nesta foto. Tire de perto, com o código de barras inteiro, reto e sem reflexo, ou digite os números.", 'erro');
+        const achado = await procurarBoletoNaFoto(imagem);
+        if (achado) aplicarCodigoNaConta(achado, achado.dosNumeros ? 'numeros' : 'foto');
+        else mostrarStatusCodigo("Não achei o código de barras nem os números nesta imagem. Tente uma foto mais de perto, reta e sem reflexo, ou digite os números.", 'erro');
       } catch (e) {
-        mostrarStatusCodigo("Não consegui abrir esta imagem. Tente outra foto ou digite os números.", 'erro');
+        mostrarStatusCodigo(e && e.message === 'leitor'
+          ? "Não consegui carregar o leitor (sem internet?). Tente de novo ou digite os números do boleto."
+          : "Não consegui abrir esta imagem. Tente outra foto ou digite os números.", 'erro');
       } finally {
         if (imagem) URL.revokeObjectURL(imagem.endereco);
         // Limpa só depois de ler: escolher a mesma foto de novo volta a funcionar
         campo.value = "";
+        // Libera a memória do leitor de números (pesa em celular simples)
+        if (memoria.trabalhadorOcr) { memoria.trabalhadorOcr.terminate().catch(() => {}); memoria.trabalhadorOcr = null; }
       }
+    }
+
+    // Ordem: detector do sistema (rápido) > código de barras, tentativas rápidas > números impressos
+    // > código de barras, tentativas demoradas. Print de PDF ou foto mandada pelo WhatsApp costuma ter
+    // o código de barras pequeno demais, mas os números ainda dão para ler.
+    async function procurarBoletoNaFoto(imagem) {
+      let achado = await lerComDetectorNativo(imagem);
+      if (achado) return achado;
+      let temLeitor = true;
+      try { await carregarLeitorCodigo(); } catch (e) { temLeitor = false; }
+      if (temLeitor) {
+        achado = await lerFaixasDaImagem(imagem, () => mostrarStatusCodigo("Procurando o código de barras..."), GIROS_RAPIDOS);
+        if (achado) return achado;
+      }
+      try {
+        mostrarStatusCodigo("Lendo os números da foto... (na primeira vez demora um pouco mais)");
+        achado = await lerNumerosDaImagem(imagem, (i, total) => mostrarStatusCodigo(`Lendo os números da foto... ${Math.round(100 * i / total)}%`));
+        if (achado) { achado.dosNumeros = true; return achado; }
+      } catch (e) {
+        if (!temLeitor) throw new Error('leitor');
+      }
+      if (!temLeitor) return null;
+      return await lerFaixasDaImagem(imagem, (i, total) => mostrarStatusCodigo(`Procurando o código de barras... ${Math.round(100 * i / total)}%`), GIROS_DEMORADOS);
     }
 
     // --- Câmera ao vivo: lê o código sem sair do app (no Android, abrir a câmera do sistema
