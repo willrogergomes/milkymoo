@@ -123,3 +123,54 @@ export async function excluirPedidoDrive(ctx, token, id) {
   if (m.achou) await registrarLog(ctx, sessao.nome, "Excluiu a contagem de estoque", m.lojaPedido);
   return { success: true, versao: m.r.versao || "", pedidos: m.pedidos };
 }
+
+// ---- Itens que a loja usa e ainda não estão no cadastro ----
+// A loja avisa pelo link de contagem; o gerente vê no painel e cadastra (decidindo se é uso contínuo ou sazonal) ou dispensa.
+const MAX_SUGESTOES = 100;          // aguardando o gerente ao mesmo tempo
+const MAX_ENVIOS_SUGESTAO = 30;     // por 10 minutos, somando todas as lojas
+const limparTexto = (v, max) => txt(v).replace(/\s+/g, " ").slice(0, max);
+export const ordenarSugestoes = (itens) => [...itens].sort(maisRecentesPrimeiro);
+
+export async function sugerirProdutoCompras(ctx, s) {
+  s = s || {};
+  const d = await ctx.banco.lerVarios(["config/painel", "lojas/todas"]);
+  const cfg = (d["config/painel"] && d["config/painel"].dados) || {};
+  if (!chaveComprasValida(ctx, cfg, s.chave)) return RESPOSTA_LINK_INVALIDO;
+  if ((await contarLimite(ctx.banco, "envios_sugestao")) >= MAX_ENVIOS_SUGESTAO) return { success: false, error: "Muitos avisos em pouco tempo. Aguarde alguns minutos." };
+  const id = txt(s.id);
+  if (!/^SUG[\w-]{1,60}$/.test(id)) return { success: false, error: "Aviso inválido. Atualize a página." };
+  const loja = txt(s.loja);
+  if (!itensDe(d["lojas/todas"]).some((l) => txt(l.nome) === loja)) return { success: false, error: "Selecione a loja." };
+  const nome = limparTexto(s.nome, 80);
+  if (nome.length < 2) return { success: false, error: "Escreva o nome do item." };
+  const obs = limparTexto(s.obs, 200);
+
+  let gravou = false;
+  await ctx.banco.atualizarVarios(["sugestoes/abertas"], (dd) => {
+    const atuais = itensDe({ dados: dd["sugestoes/abertas"] });
+    gravou = false;
+    if (atuais.some((x) => x.id === id)) return {}; // dois toques não duplicam
+    if (atuais.length >= MAX_SUGESTOES) throw falha("Há muitos itens aguardando o gerente. Avise-o direto, por favor.");
+    gravou = true;
+    return { "sugestoes/abertas": { itens: ordenarSugestoes([{ id, dataHora: dataHoraAgora(ctx.env), loja, nome, obs }, ...atuais]) } };
+  });
+  if (gravou) {
+    await somarLimite(ctx.banco, "envios_sugestao", 600);
+    await registrarLog(ctx, loja, "Avisou item fora do cadastro", nome + (obs ? " | " + obs : ""));
+  }
+  return { success: true };
+}
+
+export async function dispensarSugestaoDrive(ctx, token, id) {
+  const sessao = await exigirSessao(ctx, token);
+  id = txt(id);
+  let alvo = null, lista = [];
+  const r = await ctx.banco.atualizarVarios(["sugestoes/abertas"], (d) => {
+    const itens = itensDe({ dados: d["sugestoes/abertas"] });
+    alvo = itens.find((x) => x.id === id) || null;
+    lista = itens.filter((x) => x.id !== id);
+    return alvo ? { "sugestoes/abertas": { itens: lista } } : {};
+  });
+  if (alvo) await registrarLog(ctx, sessao.nome, "Dispensou o aviso de item", alvo.nome + " | " + alvo.loja);
+  return { success: true, versao: r.versao || "", sugestoes: ordenarSugestoes(lista) };
+}

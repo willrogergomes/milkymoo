@@ -4,7 +4,7 @@ import { loginGerente, loginTaxeiro, getSituacaoPonto } from "./acesso.js";
 import { salvarFuncionarioDrive, excluirFuncionarioDrive, salvarLojaDrive, excluirLojaDrive, salvarGerenteDrive, excluirGerenteDrive, salvarConfiguracoesDrive, encerrarSessoesDrive, trocarChaveComprasDrive, salvarCampanhaDrive, excluirCampanhaDrive, salvarProdutoDrive, excluirProdutoDrive } from "./cadastros.js";
 import { definirEscalaDrive, copiarSemanaEscalaDrive, lancarDiariaDrive, desfazerLancamentoDrive, iniciarExpediente, encerrarExpediente } from "./escalaPonto.js";
 import { salvarContaDrive, pagarContaDrive, reabrirContaDrive, excluirContaDrive, anexarComprovanteDrive, verComprovanteDrive } from "./contas.js";
-import { enviarPedidoCompras, marcarPedidoDrive, excluirPedidoDrive } from "./pedidos.js";
+import { enviarPedidoCompras, marcarPedidoDrive, excluirPedidoDrive, sugerirProdutoCompras, dispensarSugestaoDrive } from "./pedidos.js";
 import { getDadosCompletos, getDadosPublicosCompras, getContagemLoja } from "./leitura.js";
 
 export const FUNCOES = {
@@ -17,5 +17,5 @@ export const FUNCOES = {
   salvarFuncionarioDrive, excluirFuncionarioDrive, salvarLojaDrive, excluirLojaDrive, salvarGerenteDrive, excluirGerenteDrive, salvarConfiguracoesDrive, encerrarSessoesDrive, trocarChaveComprasDrive, salvarCampanhaDrive, excluirCampanhaDrive, salvarProdutoDrive, excluirProdutoDrive,
   definirEscalaDrive, copiarSemanaEscalaDrive, lancarDiariaDrive, desfazerLancamentoDrive, iniciarExpediente, encerrarExpediente,
   salvarContaDrive, pagarContaDrive, reabrirContaDrive, excluirContaDrive, anexarComprovanteDrive, verComprovanteDrive,
-  enviarPedidoCompras, marcarPedidoDrive, excluirPedidoDrive
+  enviarPedidoCompras, marcarPedidoDrive, excluirPedidoDrive, sugerirProdutoCompras, dispensarSugestaoDrive
 };

@@ -499,7 +499,7 @@ async function lerDadosPainel(ctx) {
   const hoje = hojeTexto(ctx.env);
   const anoAtual = Number(hoje.slice(0, 4));
   const caminhos = [
-    "funcionarios/todos", "lojas/todas", "produtos/todos", "campanhas/todas", "config/painel", "pedidos/recentes", "meta/versao",
+    "funcionarios/todos", "lojas/todas", "produtos/todos", "campanhas/todas", "config/painel", "pedidos/recentes", "sugestoes/abertas", "meta/versao",
     ...listaMeses(hoje, -3, 3).map((m) => "escala/" + m),
     ...listaMeses(hoje, -3, 0).map((m) => "ponto/" + m),
     ...[anoAtual - 1, anoAtual, anoAtual + 1].map((a) => "contas/" + a), "contas/sem-data"
@@ -518,6 +518,8 @@ async function lerDadosPainel(ctx) {
     contas: prefixo("contas"),
     escala: prefixo("escala"),
     pedidos: expandirPedidos(itensDe(d["pedidos/recentes"]), produtos),
+    // Itens que as lojas avisaram que faltam no cadastro (mais novos primeiro)
+    sugestoes: [...itensDe(d["sugestoes/abertas"])].sort((a, b) => (a.dataHora < b.dataHora ? 1 : -1)),
     webUrl: cfg.webUrl || "", logoUrl: cfg.logoUrl || "", fundoUrl: cfg.fundoUrl || "",
     chaveCompras: chaveComprasAtual(ctx, cfg),
     versao: d["meta/versao"] ? String(d["meta/versao"].dados.n) : "0"
@@ -834,15 +836,26 @@ async function salvarProdutoDrive(ctx, token, data) {
   const tipo = txt(data.tipo) === "Sazonal" ? "Sazonal" : "Continuo";
   // Só produto sazonal tem campanhas
   const campanhas = tipo === "Sazonal" && Array.isArray(data.campanhas) ? data.campanhas.map(txt).filter((x) => /^[\w-]+$/.test(x)) : [];
-  let existia = false, lista = [];
-  const r = await ctx.banco.atualizarVarios(["produtos/todos"], (d) => {
+  // Cadastro feito a partir do aviso de uma loja: o aviso sai da lista no mesmo passo
+  const sugestaoId = txt(data.sugestaoId);
+  const caminhos = sugestaoId ? ["produtos/todos", "sugestoes/abertas"] : ["produtos/todos"];
+  let existia = false, lista = [], sugestoes = null;
+  const r = await ctx.banco.atualizarVarios(caminhos, (d) => {
     const itens = itensDe({ dados: d["produtos/todos"] });
     existia = itens.some((p) => p.id === txt(data.id));
     lista = trocar(itens, { id: txt(data.id), nome: txt(data.nome), categoria: txt(data.categoria) || "Geral", unidade: txt(data.unidade) || "Unidades", tipo, campanhas, minimo, minimosLoja, local });
-    return { "produtos/todos": { itens: lista } };
+    const saida = { "produtos/todos": { itens: lista } };
+    if (sugestaoId) {
+      const avisos = itensDe({ dados: d["sugestoes/abertas"] });
+      sugestoes = avisos.filter((x) => x.id !== sugestaoId);
+      if (sugestoes.length !== avisos.length) saida["sugestoes/abertas"] = { itens: sugestoes };
+    }
+    return saida;
   });
   await registrarLog(ctx, sessao.nome, existia ? "Editou o produto" : "Cadastrou o produto", txt(data.nome) + " | " + tipo + (campanhas.length ? " | campanhas: " + campanhas.join(",") : "") + (minimo !== null ? " | mínimo: " + minimo : "") + (local ? " | local: " + local : ""));
-  return { success: true, produtos: ordenarPorNome(lista), versao: r.versao || "" };
+  const resposta = { success: true, produtos: ordenarPorNome(lista), versao: r.versao || "" };
+  if (sugestoes) resposta.sugestoes = [...sugestoes].sort((a, b) => (a.dataHora < b.dataHora ? 1 : -1));
+  return resposta;
 }
 
 async function excluirProdutoDrive(ctx, token, id) {
@@ -1462,6 +1475,57 @@ async function excluirPedidoDrive(ctx, token, id) {
   return { success: true, versao: m.r.versao || "", pedidos: m.pedidos };
 }
 
+// ---- Itens que a loja usa e ainda não estão no cadastro ----
+// A loja avisa pelo link de contagem; o gerente vê no painel e cadastra (decidindo se é uso contínuo ou sazonal) ou dispensa.
+const MAX_SUGESTOES = 100;          // aguardando o gerente ao mesmo tempo
+const MAX_ENVIOS_SUGESTAO = 30;     // por 10 minutos, somando todas as lojas
+const limparTexto = (v, max) => txt(v).replace(/\s+/g, " ").slice(0, max);
+const ordenarSugestoes = (itens) => [...itens].sort(maisRecentesPrimeiro);
+
+async function sugerirProdutoCompras(ctx, s) {
+  s = s || {};
+  const d = await ctx.banco.lerVarios(["config/painel", "lojas/todas"]);
+  const cfg = (d["config/painel"] && d["config/painel"].dados) || {};
+  if (!chaveComprasValida(ctx, cfg, s.chave)) return RESPOSTA_LINK_INVALIDO;
+  if ((await contarLimite(ctx.banco, "envios_sugestao")) >= MAX_ENVIOS_SUGESTAO) return { success: false, error: "Muitos avisos em pouco tempo. Aguarde alguns minutos." };
+  const id = txt(s.id);
+  if (!/^SUG[\w-]{1,60}$/.test(id)) return { success: false, error: "Aviso inválido. Atualize a página." };
+  const loja = txt(s.loja);
+  if (!itensDe(d["lojas/todas"]).some((l) => txt(l.nome) === loja)) return { success: false, error: "Selecione a loja." };
+  const nome = limparTexto(s.nome, 80);
+  if (nome.length < 2) return { success: false, error: "Escreva o nome do item." };
+  const obs = limparTexto(s.obs, 200);
+
+  let gravou = false;
+  await ctx.banco.atualizarVarios(["sugestoes/abertas"], (dd) => {
+    const atuais = itensDe({ dados: dd["sugestoes/abertas"] });
+    gravou = false;
+    if (atuais.some((x) => x.id === id)) return {}; // dois toques não duplicam
+    if (atuais.length >= MAX_SUGESTOES) throw falha("Há muitos itens aguardando o gerente. Avise-o direto, por favor.");
+    gravou = true;
+    return { "sugestoes/abertas": { itens: ordenarSugestoes([{ id, dataHora: dataHoraAgora(ctx.env), loja, nome, obs }, ...atuais]) } };
+  });
+  if (gravou) {
+    await somarLimite(ctx.banco, "envios_sugestao", 600);
+    await registrarLog(ctx, loja, "Avisou item fora do cadastro", nome + (obs ? " | " + obs : ""));
+  }
+  return { success: true };
+}
+
+async function dispensarSugestaoDrive(ctx, token, id) {
+  const sessao = await exigirSessao(ctx, token);
+  id = txt(id);
+  let alvo = null, lista = [];
+  const r = await ctx.banco.atualizarVarios(["sugestoes/abertas"], (d) => {
+    const itens = itensDe({ dados: d["sugestoes/abertas"] });
+    alvo = itens.find((x) => x.id === id) || null;
+    lista = itens.filter((x) => x.id !== id);
+    return alvo ? { "sugestoes/abertas": { itens: lista } } : {};
+  });
+  if (alvo) await registrarLog(ctx, sessao.nome, "Dispensou o aviso de item", alvo.nome + " | " + alvo.loja);
+  return { success: true, versao: r.versao || "", sugestoes: ordenarSugestoes(lista) };
+}
+
 // Funções chamadas pelo site (mesmos nomes do Apps Script). Cada uma recebe (ctx, ...args),
 // onde ctx = { env, banco, esperar }. As próximas fases vão preenchendo esta lista.
 
@@ -1480,7 +1544,7 @@ const FUNCOES = {
   salvarFuncionarioDrive, excluirFuncionarioDrive, salvarLojaDrive, excluirLojaDrive, salvarGerenteDrive, excluirGerenteDrive, salvarConfiguracoesDrive, encerrarSessoesDrive, trocarChaveComprasDrive, salvarCampanhaDrive, excluirCampanhaDrive, salvarProdutoDrive, excluirProdutoDrive,
   definirEscalaDrive, copiarSemanaEscalaDrive, lancarDiariaDrive, desfazerLancamentoDrive, iniciarExpediente, encerrarExpediente,
   salvarContaDrive, pagarContaDrive, reabrirContaDrive, excluirContaDrive, anexarComprovanteDrive, verComprovanteDrive,
-  enviarPedidoCompras, marcarPedidoDrive, excluirPedidoDrive
+  enviarPedidoCompras, marcarPedidoDrive, excluirPedidoDrive, sugerirProdutoCompras, dispensarSugestaoDrive
 };
 
 // Rota usada só durante a migração. Protegida por IMPORT_TOKEN (segredo do Worker).
