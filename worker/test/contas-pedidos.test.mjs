@@ -141,6 +141,32 @@ assert.equal((await chamar("marcarPedidoDrive", will, "NADA", true)).success, tr
 r = await chamar("excluirPedidoDrive", will, "PED1");
 assert.equal(r.pedidos.length, 0);
 
+// ---- itens fora do cadastro (aviso da loja) ----
+const sug = (id, loja, nome, obs = "", chave = CHAVE) => chamar("sugerirProdutoCompras", { id, loja, nome, obs, chave });
+assert.match((await sug("SUG1", "Colombo", "Canudo", "", "b".repeat(32))).error, /Link desatualizado/);
+assert.match((await sug("xx", "Colombo", "Canudo")).error, /inválido/);
+assert.match((await sug("SUG1", "Outra", "Canudo")).error, /loja/);
+assert.match((await sug("SUG1", "Colombo", " ")).error, /nome/);
+assert.equal((await sug("SUG1", "Colombo", "  Canudo   colorido ", "acabou rápido")).success, true);
+assert.equal((await sug("SUG1", "Colombo", "Canudo")).success, true); // dois toques não duplicam
+assert.equal((await sug("SUG2", "Centro", "Copo 500ml")).success, true);
+let sg = (await chamar("getDadosCompletos", will, "")).sugestoes;
+assert.equal(sg.length, 2);
+assert.deepEqual(sg.find((x) => x.id === "SUG1") && [sg.find((x) => x.id === "SUG1").nome, sg.find((x) => x.id === "SUG1").obs, sg.find((x) => x.id === "SUG1").loja], ["Canudo colorido", "acabou rápido", "Colombo"]);
+// a loja não enxerga os avisos nos dados públicos
+assert.equal((await chamar("getDadosPublicosCompras", CHAVE, "")).sugestoes, undefined);
+assert.equal((await chamar("dispensarSugestaoDrive", "token-ruim", "SUG2")).success, false);
+r = await chamar("dispensarSugestaoDrive", will, "SUG2");
+assert.deepEqual(r.sugestoes.map((x) => x.id), ["SUG1"]);
+// cadastrar o produto a partir do aviso tira o aviso da lista no mesmo passo
+r = await chamar("salvarProdutoDrive", will, { id: "P9", nome: "Canudo colorido", categoria: "Descartáveis", unidade: "Pacotes", tipo: "Sazonal", campanhas: ["C1"], sugestaoId: "SUG1" });
+assert.equal(r.success, true);
+assert.deepEqual(r.sugestoes, []);
+assert.ok(r.produtos.some((p) => p.id === "P9" && p.tipo === "Sazonal"));
+assert.equal((await banco.ler("sugestoes/abertas")).dados.itens.length, 0);
+// produto salvo sem aviso não devolve a lista
+assert.equal((await chamar("salvarProdutoDrive", will, { id: "P9", nome: "Canudo colorido", categoria: "Descartáveis" })).sugestoes, undefined);
+
 // ---- limite por loja: 20 envios, o 21º recusa; outra loja segue livre ----
 for (let i = 0; i < 20; i++) assert.equal((await ped("PEDL" + i, "Centro", [{ id: "P1", qtd: 1 }])).success, true, "envio " + i);
 assert.match((await ped("PEDL99", "Centro", [{ id: "P1", qtd: 1 }])).error, /desta loja/);

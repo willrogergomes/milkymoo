@@ -232,15 +232,26 @@ export async function salvarProdutoDrive(ctx, token, data) {
   const tipo = txt(data.tipo) === "Sazonal" ? "Sazonal" : "Continuo";
   // Só produto sazonal tem campanhas
   const campanhas = tipo === "Sazonal" && Array.isArray(data.campanhas) ? data.campanhas.map(txt).filter((x) => /^[\w-]+$/.test(x)) : [];
-  let existia = false, lista = [];
-  const r = await ctx.banco.atualizarVarios(["produtos/todos"], (d) => {
+  // Cadastro feito a partir do aviso de uma loja: o aviso sai da lista no mesmo passo
+  const sugestaoId = txt(data.sugestaoId);
+  const caminhos = sugestaoId ? ["produtos/todos", "sugestoes/abertas"] : ["produtos/todos"];
+  let existia = false, lista = [], sugestoes = null;
+  const r = await ctx.banco.atualizarVarios(caminhos, (d) => {
     const itens = itensDe({ dados: d["produtos/todos"] });
     existia = itens.some((p) => p.id === txt(data.id));
     lista = trocar(itens, { id: txt(data.id), nome: txt(data.nome), categoria: txt(data.categoria) || "Geral", unidade: txt(data.unidade) || "Unidades", tipo, campanhas, minimo, minimosLoja, local });
-    return { "produtos/todos": { itens: lista } };
+    const saida = { "produtos/todos": { itens: lista } };
+    if (sugestaoId) {
+      const avisos = itensDe({ dados: d["sugestoes/abertas"] });
+      sugestoes = avisos.filter((x) => x.id !== sugestaoId);
+      if (sugestoes.length !== avisos.length) saida["sugestoes/abertas"] = { itens: sugestoes };
+    }
+    return saida;
   });
   await registrarLog(ctx, sessao.nome, existia ? "Editou o produto" : "Cadastrou o produto", txt(data.nome) + " | " + tipo + (campanhas.length ? " | campanhas: " + campanhas.join(",") : "") + (minimo !== null ? " | mínimo: " + minimo : "") + (local ? " | local: " + local : ""));
-  return { success: true, produtos: ordenarPorNome(lista), versao: r.versao || "" };
+  const resposta = { success: true, produtos: ordenarPorNome(lista), versao: r.versao || "" };
+  if (sugestoes) resposta.sugestoes = [...sugestoes].sort((a, b) => (a.dataHora < b.dataHora ? 1 : -1));
+  return resposta;
 }
 
 export async function excluirProdutoDrive(ctx, token, id) {

@@ -19,6 +19,7 @@ O plano gratuito do Firestore conta **leituras por documento** (cerca de 50 mil 
 | `comprovantes/<id da conta>` | foto do comprovante de pagamento (JPEG reduzido no celular, até ~500 KB em base64), quem enviou e quando. A conta guarda só a marca `comprovante` (data). Lido só ao abrir o comprovante | novo |
 | `pedidos/recentes` | os 100 envios de contagem mais recentes (inclui o último de cada loja) | Pedidos |
 | `pedidos_historico/AAAA-MM` | envios antigos | Pedidos Historico |
+| `sugestoes/abertas` | `itens`: id, dataHora, loja, nome, obs. Itens que a loja avisou pelo link de contagem que ainda não estão no cadastro. Saem quando o gerente cadastra o produto (`salvarProdutoDrive` com `sugestaoId`) ou dispensa o aviso. Até 100 abertos; 30 avisos/10 min | novo |
 | `auditoria/AAAA-MM-DD` | `itens`: quando, quem, ação, detalhe | Auditoria |
 | `limites/<código>` | contadores de tentativas de login (com validade) | cache atual |
 | `sessoes/versoes` | mapa gerente -> número de versão da sessão (subir derruba as sessões) | propriedades do script |

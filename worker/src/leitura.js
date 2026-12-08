@@ -40,7 +40,7 @@ export async function lerDadosPainel(ctx) {
   const hoje = hojeTexto(ctx.env);
   const anoAtual = Number(hoje.slice(0, 4));
   const caminhos = [
-    "funcionarios/todos", "lojas/todas", "produtos/todos", "campanhas/todas", "config/painel", "pedidos/recentes", "meta/versao",
+    "funcionarios/todos", "lojas/todas", "produtos/todos", "campanhas/todas", "config/painel", "pedidos/recentes", "sugestoes/abertas", "meta/versao",
     ...listaMeses(hoje, -3, 3).map((m) => "escala/" + m),
     ...listaMeses(hoje, -3, 0).map((m) => "ponto/" + m),
     ...[anoAtual - 1, anoAtual, anoAtual + 1].map((a) => "contas/" + a), "contas/sem-data"
@@ -59,6 +59,8 @@ export async function lerDadosPainel(ctx) {
     contas: prefixo("contas"),
     escala: prefixo("escala"),
     pedidos: expandirPedidos(itensDe(d["pedidos/recentes"]), produtos),
+    // Itens que as lojas avisaram que faltam no cadastro (mais novos primeiro)
+    sugestoes: [...itensDe(d["sugestoes/abertas"])].sort((a, b) => (a.dataHora < b.dataHora ? 1 : -1)),
     webUrl: cfg.webUrl || "", logoUrl: cfg.logoUrl || "", fundoUrl: cfg.fundoUrl || "",
     chaveCompras: chaveComprasAtual(ctx, cfg),
     versao: d["meta/versao"] ? String(d["meta/versao"].dados.n) : "0"

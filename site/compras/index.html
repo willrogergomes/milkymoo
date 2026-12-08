@@ -4,7 +4,13 @@
   <meta charset="UTF-8">
   <!-- Força o telemóvel a assumir escala 1:1 real sem encolher a página -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Milky Moo - Gestão Total</title>
+  <title>Milky Moo - Estoque</title>
+  <meta name="description" content="Contagem de estoque das lojas Milky Moo">
+  <meta property="og:site_name" content="Milky Moo">
+  <meta property="og:title" content="Milky Moo - Estoque">
+  <meta property="og:description" content="Contagem de estoque das lojas Milky Moo">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://milky-moo.willrogergomes.workers.dev/icons/icon-512.png">
   <meta name="theme-color" content="#db2777">
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
@@ -122,6 +128,8 @@
       campanhas: [],
       contas: [],
       escala: [],
+      sugestoes: [],
+      gruposPedidoAbertos: {},
       secaoEquipe: 'lista',
       escalaInicio: '',
       escalaLoja: '',
@@ -377,6 +385,7 @@
       if (res.contas) memoria.contas = res.contas;
       if (res.escala) memoria.escala = res.escala;
       if (res.pedidos) memoria.pedidos = res.pedidos;
+      if (res.sugestoes) memoria.sugestoes = res.sugestoes;
       atualizarContadorPedidos();
       if (res.webUrl) memoria.webAppUrl = res.webUrl;
       memoria.urlAtual = URL_SITE;
@@ -596,7 +605,7 @@ renderizarSecaoComprasGerente();
       localStorage.removeItem('milky_moo_token');
       localStorage.removeItem('milky_moo_dados');
       memoria.nivel = ""; aplicarNivel();
-      memoria.gerentes = []; memoria.funcionarios = []; memoria.pontos = []; memoria.contas = []; memoria.escala = []; memoria.pedidos = []; atualizarContadorPedidos();
+      memoria.gerentes = []; memoria.funcionarios = []; memoria.pontos = []; memoria.contas = []; memoria.escala = []; memoria.pedidos = []; memoria.sugestoes = []; atualizarContadorPedidos();
       memoria.versaoDados = "";
       memoria.carregadoEm = 0;
       const navGerente = document.getElementById('nav-gerente');
@@ -1307,16 +1316,18 @@ renderizarSecaoComprasGerente();
           .filter(p => !busca || normalizar(p.nome).includes(busca) || normalizar(p.categoria).includes(busca))
           .sort((a, b) => grupoDe(a).chave.localeCompare(grupoDe(b).chave) || String(a.nome).localeCompare(String(b.nome)));
         const vazio = tipoAtual === 'Sazonal' && !busca ? 'Nenhuma campanha ativa no momento.' : 'Nenhum produto encontrado.';
-        let chaveAtual = null, html = ordenados.length ? "" : `<p class="text-sm text-zinc-500 text-center py-6">${vazio}</p>`;
+        // Seções recolhidas por categoria (ou campanha): toque no título abre e fecha. Na busca, tudo aparece aberto.
+        const grupos = [];
         ordenados.forEach(p => {
           const g = grupoDe(p);
-          if (g.chave !== chaveAtual) {
-            chaveAtual = g.chave;
-            html += `<p class="text-xs font-bold ${tipoAtual === 'Sazonal' ? 'text-amber-400' : 'text-pink-400'} pt-3 pb-1">${escaparHtml(g.rotulo)}</p>`;
-          }
+          const ultimo = grupos[grupos.length - 1];
+          if (ultimo && ultimo.chave === g.chave) ultimo.produtos.push(p);
+          else grupos.push({ chave: g.chave, rotulo: g.rotulo || 'Outros', produtos: [p] });
+        });
+        const linhaProduto = p => {
           const qtd = memoria.itensPedidoAtual[p.id] || 0;
-          html += `
-            <div class="flex items-center justify-between gap-3 py-2 border-b border-zinc-800">
+          return `
+            <div class="flex items-center justify-between gap-3 py-2 border-t border-zinc-800">
               <div class="min-w-0">
                 <p class="text-sm font-bold ${qtd ? 'text-white' : 'text-zinc-300'}">${escaparHtml(p.nome)}</p>
                 <p class="text-xs text-zinc-500">${escaparHtml(p.unidade)}</p>
@@ -1326,6 +1337,21 @@ renderizarSecaoComprasGerente();
                 <span class="w-8 text-center font-bold ${qtd ? 'text-pink-400' : 'text-zinc-500'}">${qtd}</span>
                 <button type="button" onclick="mudarQtdPedido(this.dataset.id, 1)" data-id="${escaparHtml(p.id)}" aria-label="Aumentar ${escaparHtml(p.nome)}" class="w-11 bg-zinc-800 text-white rounded-xl font-bold text-lg">+</button>
               </div>
+            </div>`;
+        };
+        const cor = tipoAtual === 'Sazonal' ? 'text-amber-400' : 'text-pink-400';
+        let html = grupos.length ? "" : `<p class="text-sm text-zinc-500 text-center py-6">${vazio}${busca ? '<br><span class="text-xs">Não achou? Use o botão "Avisar item que não está na lista", logo abaixo.</span>' : ''}</p>`;
+        grupos.forEach((g, n) => {
+          const chaveAberta = tipoAtual + '|' + g.chave;
+          const aberto = !!busca || grupos.length === 1 || !!memoria.gruposPedidoAbertos[chaveAberta];
+          const preenchidos = g.produtos.filter(p => memoria.itensPedidoAtual[p.id]).length;
+          html += `
+            <div class="${n ? 'border-t border-zinc-700' : ''}">
+              <button type="button" onclick="alternarGrupoPedido(this.dataset.chave)" data-chave="${escaparHtml(chaveAberta)}" aria-expanded="${aberto}" class="w-full flex items-center justify-between gap-3 py-3 text-left">
+                <span class="text-sm font-bold ${cor}">${escaparHtml(g.rotulo)}</span>
+                <span class="flex items-center gap-2 text-xs text-zinc-400 shrink-0">${preenchidos} de ${g.produtos.length} <i class="fa-solid fa-chevron-${aberto ? 'up' : 'down'}"></i></span>
+              </button>
+              ${aberto ? `<div class="pb-1">${g.produtos.map(linhaProduto).join('')}</div>` : ''}
             </div>`;
         });
         c.innerHTML = html;
@@ -1362,6 +1388,52 @@ renderizarSecaoComprasGerente();
         }
         renderizarPedidoPublico();
       }).getContagemLoja(loja, CHAVE_COMPRAS);
+    }
+
+    function alternarGrupoPedido(chave) {
+      memoria.gruposPedidoAbertos[chave] = !memoria.gruposPedidoAbertos[chave];
+      renderizarPedidoPublico();
+    }
+
+    // A loja avisa o gerente sobre um item que usa e que ainda não está no cadastro
+    function alternarSugestaoItem() {
+      const form = document.getElementById('sugestao-form');
+      const abrir = form.classList.contains('hidden');
+      form.classList.toggle('hidden', !abrir);
+      document.getElementById('sugestao-status').classList.add('hidden');
+      if (abrir) {
+        const busca = document.getElementById('pedido-busca').value.trim();
+        const nome = document.getElementById('sugestao-nome');
+        if (busca && !nome.value) nome.value = busca;
+        nome.focus();
+      }
+    }
+
+    function enviarSugestaoItem() {
+      const botao = document.getElementById('sugestao-enviar');
+      if (botao.disabled) return;
+      const loja = document.getElementById('pedido-select-loja').value;
+      if (!loja) return alert("Selecione a loja lá em cima antes de avisar.");
+      const nome = document.getElementById('sugestao-nome').value.trim();
+      if (nome.length < 2) return alert("Escreva o nome do item.");
+      const obs = document.getElementById('sugestao-obs').value.trim();
+      // Mesmo id em caso de dois toques ou internet ruim: o aviso não duplica
+      if (!memoria.sugestaoId) memoria.sugestaoId = 'SUG' + Date.now() + '-' + Math.floor(Math.random() * 100000);
+      botao.disabled = true;
+      botao.innerText = "Enviando...";
+      servidor(res => {
+        if (res && res.success) {
+          memoria.sugestaoId = "";
+          document.getElementById('sugestao-nome').value = "";
+          document.getElementById('sugestao-obs').value = "";
+          document.getElementById('sugestao-form').classList.add('hidden');
+          const status = document.getElementById('sugestao-status');
+          status.innerText = `Aviso enviado: "${nome}". O gerente vai cadastrar o item.`;
+          status.classList.remove('hidden');
+        } else if (res && res.error) {
+          alert(res.error);
+        }
+      }, false, () => { botao.disabled = false; botao.innerText = "Enviar aviso"; }).sugerirProdutoCompras({ id: memoria.sugestaoId, loja: loja, nome: nome, obs: obs, chave: CHAVE_COMPRAS });
     }
 
     function mudarTipoPedido(tipo) {
@@ -1436,7 +1508,7 @@ renderizarSecaoComprasGerente();
     function atualizarContadorPedidos() {
       const el = document.getElementById('contador-pedidos');
       if (!el) return;
-      const novos = memoria.pedidos.filter(p => p.status !== 'Comprado').length;
+      const novos = memoria.pedidos.filter(p => p.status !== 'Comprado').length + (memoria.sugestoes || []).length;
       el.innerText = novos > 99 ? '99+' : novos;
       el.classList.toggle('hidden', novos === 0);
     }
@@ -1782,11 +1854,50 @@ renderizarSecaoComprasGerente();
     }
 
     // Cada loja tem uma contagem fixa: a última enviada é o estoque atual. Os envios antigos ficam como histórico.
+    // Itens que as lojas avisaram que faltam no cadastro: o gerente cadastra (contínuo ou sazonal) ou dispensa
+    function htmlSugestoes() {
+      const lista = memoria.sugestoes || [];
+      if (!lista.length) return '';
+      return `
+        <div class="glass-card rounded-2xl border border-amber-500/60 p-4 space-y-3">
+          <p class="text-xs font-bold text-amber-400"><i class="fa-solid fa-circle-plus mr-1"></i> Itens que as lojas pediram para cadastrar (${lista.length})</p>
+          ${lista.map(x => `
+            <div class="border-t border-zinc-800 pt-3 space-y-2">
+              <div>
+                <p class="text-sm font-bold text-white">${escaparHtml(x.nome)}</p>
+                <p class="text-xs text-zinc-400">${escaparHtml(x.loja)} | ${dataHoraBr(x.dataHora)}</p>
+                ${x.obs ? `<p class="text-xs text-zinc-300 mt-1">${escaparHtml(x.obs)}</p>` : ''}
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" onclick="cadastrarSugestao(this.dataset.id)" data-id="${escaparHtml(x.id)}" class="py-2.5 bg-pink-600 text-white text-sm font-bold rounded-xl">Cadastrar</button>
+                <button type="button" onclick="dispensarSugestao(this.dataset.id, this)" data-id="${escaparHtml(x.id)}" class="py-2.5 bg-zinc-800 text-zinc-300 text-sm font-bold rounded-xl">Dispensar</button>
+              </div>
+            </div>`).join('')}
+        </div>`;
+    }
+
+    function cadastrarSugestao(id) {
+      const x = (memoria.sugestoes || []).find(s => s.id === id);
+      if (!x) return;
+      abrirModalProduto();
+      memoria.sugestaoEmCadastro = x.id;
+      document.getElementById('prod-nome').value = x.nome;
+      const aviso = document.getElementById('prod-sugestao-aviso');
+      aviso.innerText = `Pedido de ${x.loja}${x.obs ? ': ' + x.obs : ''}. Escolha a categoria e se é de uso contínuo ou sazonal (campanha).`;
+      aviso.classList.remove('hidden');
+    }
+
+    function dispensarSugestao(id, botao) {
+      if (botao.disabled || !confirm("Dispensar este aviso sem cadastrar o item?")) return;
+      botao.disabled = true;
+      servidor(respostaPedidos, false, () => { botao.disabled = false; }).dispensarSugestaoDrive(tokenSessao(), id);
+    }
+
     function renderizarPedidos() {
       const c = document.getElementById('lista-pedidos');
       if (!c) return;
       if (memoria.pedidos.length === 0) {
-        c.innerHTML = '<p class="text-sm text-zinc-500 text-center py-6">Nenhuma contagem ainda. Copie o link e envie para as lojas.</p>';
+        c.innerHTML = htmlSugestoes() + '<p class="text-sm text-zinc-500 text-center py-6">Nenhuma contagem ainda. Copie o link e envie para as lojas.</p>';
         return;
       }
       const ultimas = ultimasContagens();
@@ -1794,7 +1905,7 @@ renderizarSecaoComprasGerente();
       const semContagem = ordenarPorNome(memoria.lojas).filter(l => !ultimas[l.nome]);
       const idsAtuais = new Set(atuais.map(p => p.id));
       const anteriores = memoria.pedidos.filter(p => !idsAtuais.has(p.id)).slice(0, 30);
-      c.innerHTML = `
+      c.innerHTML = htmlSugestoes() + `
         <p class="text-xs font-bold text-pink-400">Estoque atual das lojas</p>
         ${atuais.map(cartaoPedido).join('')}
         ${semContagem.length ? `<p class="text-xs text-amber-400">Sem contagem ainda: ${semContagem.map(l => escaparHtml(l.nome)).join(', ')}</p>` : ''}
@@ -1835,7 +1946,14 @@ renderizarSecaoComprasGerente();
       servidor(respostaPedidos, false, () => { botao.disabled = false; }).excluirPedidoDrive(tokenSessao(), id);
     }
 
+    function esquecerSugestaoEmCadastro() {
+      memoria.sugestaoEmCadastro = "";
+      const aviso = document.getElementById('prod-sugestao-aviso');
+      if (aviso) aviso.classList.add('hidden');
+    }
+
     function abrirModalProduto() {
+      esquecerSugestaoEmCadastro();
       document.getElementById('prod-id').value = "";
       document.getElementById('prod-nome').value = "";
       document.getElementById('prod-categoria').value = "Insumos";
@@ -1878,6 +1996,7 @@ renderizarSecaoComprasGerente();
     function editarProduto(id) {
       const p = memoria.produtos.find(x => String(x.id) === String(id));
       if (!p) return;
+      esquecerSugestaoEmCadastro();
       document.getElementById('prod-id').value = p.id;
       document.getElementById('prod-nome').value = p.nome || "";
       // Categoria antiga fora da lista continua aparecendo
@@ -1931,10 +2050,14 @@ renderizarSecaoComprasGerente();
           ? [...document.querySelectorAll('#prod-campanhas-lista input:checked')].map(i => i.value)
           : []
       };
+      // Cadastro vindo do aviso de uma loja: o aviso sai da lista junto
+      if (memoria.sugestaoEmCadastro && !document.getElementById('prod-id').value) produtoData.sugestaoId = memoria.sugestaoEmCadastro;
 
       servidor(res => {
         if (res && res.success) {
           memoria.produtos = res.produtos || [];
+          if (res.sugestoes) { memoria.sugestoes = res.sugestoes; atualizarContadorPedidos(); }
+          esquecerSugestaoEmCadastro();
           fecharModalProduto();
           renderizarSecaoComprasGerente();
         }
@@ -3845,6 +3968,16 @@ renderizarSecaoComprasGerente();
           <input type="search" id="pedido-busca" oninput="renderizarPedidoPublico()" placeholder="Buscar produto" autocomplete="off" class="w-full py-3 pl-10 pr-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white focus:outline-none focus:border-pink-500">
         </div>
         <div id="pedido-lista-produtos" class="glass-card rounded-2xl border border-zinc-800 px-4 pb-2"></div>
+        <div class="glass-card rounded-2xl border border-zinc-800 p-4 space-y-3">
+          <button type="button" onclick="alternarSugestaoItem()" class="w-full py-3 bg-zinc-800 text-white text-sm font-bold rounded-xl"><i class="fa-solid fa-circle-plus mr-1 text-amber-400"></i> Avisar item que não está na lista</button>
+          <div id="sugestao-form" class="hidden space-y-3">
+            <p class="text-xs text-zinc-400">A loja usa um produto que não aparece aqui? Avise o gerente para ele cadastrar.</p>
+            <input type="text" id="sugestao-nome" maxlength="80" placeholder="Nome do item (ex: Canudo colorido)" aria-label="Nome do item" class="w-full py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white focus:outline-none focus:border-pink-500">
+            <input type="text" id="sugestao-obs" maxlength="200" placeholder="Observação (opcional): marca, tamanho, quanto tem" aria-label="Observação" class="w-full py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white focus:outline-none focus:border-pink-500">
+            <button type="button" id="sugestao-enviar" onclick="enviarSugestaoItem()" class="w-full py-3 bg-amber-500 text-amber-950 text-sm font-bold rounded-xl">Enviar aviso</button>
+          </div>
+          <p id="sugestao-status" class="hidden text-xs text-emerald-400" aria-live="polite"></p>
+        </div>
         <button type="button" id="pedido-enviar" onclick="enviarPedidoLoja()" class="w-full py-4 bg-pink-600 hover:bg-pink-500 disabled:opacity-60 text-white font-bold rounded-2xl shadow-lg">Enviar estoque</button>
       </div>
       <div id="pedido-enviado" class="hidden glass-card rounded-2xl border border-zinc-800 p-6 text-center space-y-3">
@@ -4272,6 +4405,7 @@ renderizarSecaoComprasGerente();
     <div class="glass-card w-full max-w-sm rounded-3xl p-6 border border-zinc-800 space-y-4 shadow-2xl">
       <div class="flex justify-between border-b border-zinc-800 pb-3"><h3 class="font-bold text-white text-base">Produto</h3><button onclick="fecharModalProduto()" class="text-zinc-400 text-lg"><i class="fa-solid fa-xmark"></i></button></div>
       <input type="hidden" id="prod-id">
+      <p id="prod-sugestao-aviso" class="hidden text-xs text-amber-400"></p>
       <div class="space-y-3.5 text-sm">
         <div><label class="text-zinc-400 text-xs">Nome do Produto</label><input type="text" id="prod-nome" placeholder="Ex: Leite Condensado, Copo 300ml" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"></div>
         <div><label class="text-zinc-400 text-xs">Categoria</label><select id="prod-categoria" class="w-full mt-1 py-3 px-3.5 bg-zinc-900 border border-zinc-700 rounded-2xl text-white"><option value="Insumos">Insumos</option><option value="Embalagens">Embalagens</option><option value="Descartáveis">Descartáveis</option><option value="Limpeza">Limpeza</option><option value="Mimos">Mimos</option><option value="Escritório">Escritório</option><option value="Outros">Outros</option></select></div>
