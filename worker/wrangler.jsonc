@@ -1,4 +1,5 @@
-// Publicado pelo Cloudflare Workers Builds a cada envio na main (pasta raiz: worker).
+// Publicado pelo Cloudflare Workers Builds a cada envio na main (pasta raiz: worker; ligado ao GitHub em 08/12/2026).
+// Os segredos ficam só no painel; keep_vars mantém as variáveis do painel a cada publicação.
 {
   "name": "milkymoo-api",
   "main": "dist/worker.js",
